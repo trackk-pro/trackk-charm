@@ -1,0 +1,242 @@
+#pragma once
+#include <Arduino.h>
+#include <Wire.h>
+#include <SensorQMI8658.hpp>
+#include "charm_config.h"
+
+enum TouchGestureKind : uint8_t {
+  GESTURE_NONE = 0,
+  GESTURE_TAP = 1,
+  GESTURE_SWIPE_LEFT = 2,
+  GESTURE_SWIPE_RIGHT = 3,
+  GESTURE_HOLD_TICK = 4,
+  GESTURE_HOLD_COMPLETE = 5,
+};
+
+struct TouchEvent {
+  TouchGestureKind kind = GESTURE_NONE;
+  int16_t x = 0;
+  int16_t y = 0;
+  uint32_t holdMs = 0;
+};
+
+class CharmTouchImu {
+ public:
+  bool beginTouch(TwoWire& wire) {
+    wire_ = &wire;
+    // Hardware reset pulse per Waveshare FT3168 init timing
+    pinMode(TOUCH_RST_PIN, OUTPUT);
+    digitalWrite(TOUCH_RST_PIN, HIGH);
+    delay(1);
+    digitalWrite(TOUCH_RST_PIN, LOW);
+    delay(20);
+    digitalWrite(TOUCH_RST_PIN, HIGH);
+    delay(50);
+
+    pinMode(TOUCH_INT_PIN, INPUT_PULLUP);
+
+    // Put FT3168 into active mode (reg 0xA5 = 0x00 active, or 0x01 monitor)
+    wire_->beginTransmission(FT3168_ADDR);
+    wire_->write(0xA5);
+    wire_->write(0x00);
+    uint8_t err = wire_->endTransmission();
+    touchOk_ = (err == 0);
+    return touchOk_;
+  }
+
+  bool beginImu(TwoWire& wire) {
+    if (!qmi_.begin(wire, QMI8658_L_SLAVE_ADDRESS, I2C_SDA_PIN, I2C_SCL_PIN)) {
+      imuOk_ = false;
+      return false;
+    }
+    qmi_.configAccelerometer(
+        SensorQMI8658::ACC_RANGE_4G,
+        SensorQMI8658::ACC_ODR_125Hz,
+        SensorQMI8658::LPF_MODE_0);
+    qmi_.configGyroscope(
+        SensorQMI8658::GYR_RANGE_512DPS,
+        SensorQMI8658::GYR_ODR_112_1Hz,
+        SensorQMI8658::LPF_MODE_3);
+    qmi_.enableAccelerometer();
+    qmi_.enableGyroscope();
+    imuOk_ = true;
+    return true;
+  }
+
+  void beginBootButton() {
+    pinMode(BTN_BOOT_PIN, INPUT_PULLUP);
+  }
+
+  bool isTouchOk() const { return touchOk_; }
+  bool isImuOk() const { return imuOk_; }
+  bool isTouching() const { return down_; }
+  int16_t touchX() const { return curX_; }
+  int16_t touchY() const { return curY_; }
+  uint32_t currentHoldMs() const { return down_ ? (millis() - downAtMs_) : 0; }
+
+  // Poll capacitive touch on Core 1 (~25 ms interval)
+  TouchEvent pollTouch() {
+    TouchEvent ev;
+    if (!touchOk_ || !wire_) return ev;
+    uint32_t now = millis();
+    if (now - lastTouchPollMs_ < 25) return ev;
+    lastTouchPollMs_ = now;
+
+    uint8_t buf[5] = {0};
+    if (!readFt3168(0x02, buf, 5)) {
+      // FT3168 occasionally NACKs first read after idle; single quick retry
+      delay(2);
+      if (!readFt3168(0x02, buf, 5)) return ev;
+    }
+
+    uint8_t fingers = buf[0] & 0x0F;
+    if (fingers > 0 && fingers <= 2) {
+      int16_t x = ((int16_t)(buf[1] & 0x0F) << 8) | buf[2];
+      int16_t y = ((int16_t)(buf[3] & 0x0F) << 8) | buf[4];
+      x = constrain(x, 0, LCD_WIDTH - 1);
+      y = constrain(y, 0, LCD_HEIGHT - 1);
+
+      if (!down_) {
+        down_ = true;
+        holdCompleted_ = false;
+        startX_ = curX_ = x;
+        startY_ = curY_ = y;
+        downAtMs_ = now;
+      } else {
+        curX_ = x;
+        curY_ = y;
+        int16_t dx = curX_ - startX_;
+        int16_t dy = curY_ - startY_;
+        uint32_t held = now - downAtMs_;
+        if (!holdCompleted_ && abs(dx) < 36 && abs(dy) < 36) {
+          if (held >= 2000) {
+            holdCompleted_ = true;
+            ev.kind = GESTURE_HOLD_COMPLETE;
+            ev.x = curX_;
+            ev.y = curY_;
+            ev.holdMs = held;
+          } else if (held >= 300) {
+            ev.kind = GESTURE_HOLD_TICK;
+            ev.x = curX_;
+            ev.y = curY_;
+            ev.holdMs = held;
+          }
+        }
+      }
+    } else if (down_) {
+      down_ = false;
+      if (!holdCompleted_) {
+        int16_t dx = curX_ - startX_;
+        int16_t dy = curY_ - startY_;
+        uint32_t held = now - downAtMs_;
+        if (abs(dx) >= 58 && abs(dx) > abs(dy) * 1.3f && held < 900) {
+          ev.kind = (dx < 0) ? GESTURE_SWIPE_LEFT : GESTURE_SWIPE_RIGHT;
+          ev.x = curX_;
+          ev.y = curY_;
+          ev.holdMs = held;
+        } else if (abs(dx) < 32 && abs(dy) < 32 && held < 650) {
+          ev.kind = GESTURE_TAP;
+          ev.x = curX_;
+          ev.y = curY_;
+          ev.holdMs = held;
+        }
+      }
+    }
+    return ev;
+  }
+
+  // Returns: 0=none, 1=short click (next screen), 2=long hold (speak run)
+  uint8_t pollBootButton() {
+    bool pressed = (digitalRead(BTN_BOOT_PIN) == LOW);
+    uint32_t now = millis();
+    if (pressed && !bootDown_) {
+      bootDown_ = true;
+      bootLongFired_ = false;
+      bootDownAtMs_ = now;
+    } else if (pressed && bootDown_ && !bootLongFired_) {
+      if (now - bootDownAtMs_ >= 1000) {
+        bootLongFired_ = true;
+        return 2;
+      }
+    } else if (!pressed && bootDown_) {
+      bootDown_ = false;
+      if (!bootLongFired_ && (now - bootDownAtMs_ >= 35)) {
+        return 1;
+      }
+    }
+    return 0;
+  }
+
+  // Polls QMI8658 accel; outputs smoothed ax/ay/az and detects lift-to-wake + shake-to-speak
+  void pollImu(float& axOut, float& ayOut, float& azOut, bool& liftTriggered, bool& shakeTriggered) {
+    liftTriggered = false;
+    shakeTriggered = false;
+    if (!imuOk_) return;
+    uint32_t now = millis();
+    if (now - lastImuPollMs_ < 40) return;
+    lastImuPollMs_ = now;
+
+    if (!qmi_.getDataReady()) return;
+    IMUdata acc;
+    if (!qmi_.getAccelerometer(acc.x, acc.y, acc.z)) return;
+
+    // Low-pass filter for smooth G-bubble
+    ax_ = ax_ * 0.65f + acc.x * 0.35f;
+    ay_ = ay_ * 0.65f + acc.y * 0.35f;
+    az_ = az_ * 0.65f + acc.z * 0.35f;
+    axOut = ax_;
+    ayOut = ay_;
+    azOut = az_;
+
+    // Paul O'Brien-inspired lift-to-wake: detect transition from resting flat/down to facing rider
+    float mag = sqrtf(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z);
+    bool upright = (acc.z > 0.55f && fabsf(acc.x) < 0.65f);
+    if (upright && !wasUpright_ && (now - lastLiftMs_ > 2500)) {
+      liftTriggered = true;
+      lastLiftMs_ = now;
+    }
+    wasUpright_ = upright;
+
+    // Double-shake / sharp wrist flick (> 2.35 G spike twice within 700 ms) -> speak last run
+    if (mag > 2.35f && (now - lastSpikeMs_ > 180)) {
+      if (now - lastSpikeMs_ < 750 && (now - lastShakeMs_ > 3500)) {
+        shakeTriggered = true;
+        lastShakeMs_ = now;
+      }
+      lastSpikeMs_ = now;
+    }
+  }
+
+ private:
+  bool readFt3168(uint8_t reg, uint8_t* dst, size_t len) {
+    wire_->beginTransmission(FT3168_ADDR);
+    wire_->write(reg);
+    if (wire_->endTransmission(false) != 0) return false;
+    if (wire_->requestFrom((uint8_t)FT3168_ADDR, (uint8_t)len) != len) return false;
+    for (size_t i = 0; i < len; i++) dst[i] = wire_->read();
+    return true;
+  }
+
+  TwoWire* wire_ = nullptr;
+  SensorQMI8658 qmi_;
+  bool touchOk_ = false;
+  bool imuOk_ = false;
+  uint32_t lastTouchPollMs_ = 0;
+  uint32_t lastImuPollMs_ = 0;
+
+  bool down_ = false;
+  bool holdCompleted_ = false;
+  int16_t startX_ = 0, startY_ = 0;
+  int16_t curX_ = 0, curY_ = 0;
+  uint32_t downAtMs_ = 0;
+
+  bool bootDown_ = false;
+  bool bootLongFired_ = false;
+  uint32_t bootDownAtMs_ = 0;
+
+  float ax_ = 0.0f, ay_ = 0.0f, az_ = 1.0f;
+  bool wasUpright_ = true;
+  uint32_t lastLiftMs_ = 0;
+  uint32_t lastSpikeMs_ = 0;
+  uint32_t lastShakeMs_ = 0;
+};

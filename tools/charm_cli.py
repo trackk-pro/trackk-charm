@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""USB Serial CLI for talking to Trackk 'The Charm' (Waveshare ESP32-S3-Touch-AMOLED-2.06)."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+import serial
+
+DEMO_TREMBLANT = {
+    "t": "run",
+    "ord": 7,
+    "sport": "snowboard",
+    "units": "metric",
+    "speak": 1,
+    "trail": "Flying Mile",
+    "diff": "blue",
+    "spd": 68.4,
+    "turns": 32,
+    "toe": 16,
+    "heel": 16,
+    "sw": 4,
+    "drop": 312,
+    "dist": 1840,
+    "dur": 142,
+    "g": 2.1,
+    "chat": 0.18,
+    "trk": [
+        520, 30, 22, 420, 75, 31, 610, 120, 39, 360, 170, 46,
+        660, 220, 52, 330, 270, 56, 690, 320, 61, 310, 375, 65,
+        710, 430, 68, 330, 485, 68, 680, 535, 64, 360, 585, 60,
+        650, 635, 58, 380, 685, 55, 630, 735, 52, 410, 780, 48,
+        600, 825, 45, 440, 865, 41, 570, 900, 36, 480, 930, 30,
+        530, 955, 24, 505, 975, 18, 500, 988, 12, 500, 995, 6,
+    ],
+    "kinds": "THTHTHTHTHTHTHTHTHTHthTHTHTH",
+    "loads": [
+        11, 12, 14, 13, 16, 15, 18, 17, 20, 19, 21, 20, 19, 18,
+        18, 17, 17, 16, 16, 15, 13, 12, 16, 15, 15, 14, 12, 10,
+    ],
+}
+
+
+def send_and_read(port: str, payload: dict, wait_s: float = 2.0) -> list[dict]:
+    msgs: list[dict] = []
+    ser = serial.Serial()
+    ser.port = port
+    ser.baudrate = 115200
+    ser.timeout = 0.2
+    ser.dtr = False
+    ser.rts = False
+    ser.open()
+    with ser:
+        time.sleep(0.08)
+        ser.reset_input_buffer()
+        line = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        ser.write(line)
+        ser.flush()
+        deadline = time.time() + wait_s
+        while time.time() < deadline:
+            raw = ser.readline().decode("utf-8", errors="ignore").strip()
+            if not raw:
+                continue
+            print(f"<-- {raw}")
+            if raw.startswith("{"):
+                try:
+                    msgs.append(json.loads(raw))
+                except json.JSONDecodeError:
+                    pass
+    return msgs
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Control & verify Trackk Charm over USB serial.")
+    parser.add_argument("--port", default="/dev/cu.usbmodem101")
+    parser.add_argument("--verify", action="store_true", help="Ping Charm and verify all hardware subsystems.")
+    parser.add_argument("--demo-tremblant", action="store_true", help="Push Mont-Tremblant Flying Mile run.")
+    parser.add_argument("--speak", action="store_true", help="Make the Charm speak the run.")
+    parser.add_argument("--page", type=int, default=None, help="Switch Charm screen (0..3).")
+    args = parser.parse_args()
+
+    if args.verify:
+        msgs = send_and_read(args.port, {"t": "ping"}, wait_s=2.5)
+        hello = next((m for m in msgs if m.get("t") == "hello"), None)
+        if not hello:
+            print("FAIL: No hello handshake from Charm.", file=sys.stderr)
+            return 1
+        print("Verified Charm hello:", json.dumps(hello))
+        required = ("pmu", "disp", "touch", "imu", "audio", "ble")
+        failed = [k for k in required if not hello.get(k)]
+        if failed:
+            print(f"WARN: Subsystems reported 0: {failed}", file=sys.stderr)
+            return 2
+        return 0
+
+    if args.demo_tremblant:
+        payload = dict(DEMO_TREMBLANT)
+        payload["speak"] = 1 if args.speak else 0
+        send_and_read(args.port, payload, wait_s=1.5)
+        return 0
+
+    if args.page is not None:
+        send_and_read(args.port, {"t": "page", "p": args.page}, wait_s=0.6)
+        return 0
+
+    if args.speak:
+        send_and_read(args.port, {"t": "say"}, wait_s=0.8)
+        return 0
+
+    send_and_read(args.port, {"t": "ping"}, wait_s=1.5)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
