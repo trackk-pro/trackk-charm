@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import sys
 import time
+from pathlib import Path
 import serial
 
 DEMO_TREMBLANT = {
@@ -42,25 +44,39 @@ DEMO_TREMBLANT = {
 }
 
 
+def resolve_port(preferred: str) -> str:
+    if Path(preferred).exists():
+        return preferred
+    matches = sorted(glob.glob("/dev/cu.usbmodem*"))
+    return matches[0] if matches else preferred
+
+
 def send_and_read(port: str, payload: dict, wait_s: float = 2.0) -> list[dict]:
     msgs: list[dict] = []
+    actual_port = resolve_port(port)
     ser = serial.Serial()
-    ser.port = port
+    ser.port = actual_port
     ser.baudrate = 115200
     ser.timeout = 0.2
-    ser.dtr = False
+    ser.dtr = True
     ser.rts = False
     ser.open()
     with ser:
-        time.sleep(0.08)
+        time.sleep(0.15)
         ser.reset_input_buffer()
         line = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
         ser.write(line)
         ser.flush()
+        retried = False
         deadline = time.time() + wait_s
+        retry_at = time.time() + 0.6
         while time.time() < deadline:
             raw = ser.readline().decode("utf-8", errors="ignore").strip()
             if not raw:
+                if not retried and not msgs and time.time() >= retry_at:
+                    retried = True
+                    ser.write(b"\n" + line)
+                    ser.flush()
                 continue
             print(f"<-- {raw}")
             if raw.startswith("{"):

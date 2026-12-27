@@ -195,6 +195,8 @@
     let run = PRESETS.tremblant;
     let lens = 'speed';
     let lastHw = { bat: 100, usb: 1, link: 0 };
+    let usbConnected = false;
+    let retryTimer = null;
     const ctx = document.getElementById('screen').getContext('2d');
 
     function speedCol(kmh) {
@@ -325,6 +327,14 @@
       }
     }
 
+    function scheduleRetry() {
+      if (retryTimer) return;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (!usbConnected) pingBoard();
+      }, 2500);
+    }
+
     async function sendUsb(payload) {
       const res = await fetch('/api/send', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
@@ -332,21 +342,39 @@
       const data = await res.json();
       document.getElementById('log').textContent = JSON.stringify(data, null, 2);
       if (data.ok && data.reply && data.reply.t === 'hello') {
+        usbConnected = true;
         lastHw = data.reply;
         document.getElementById('usbStatus').textContent = `USB LIVE · BAT ${lastHw.bat}% · BLE ${lastHw.link ? 'LINKED' : 'ADV'}`;
+      } else if (!data.ok) {
+        usbConnected = false;
+        document.getElementById('usbStatus').textContent = 'USB: Unplugged (retrying…)';
+        scheduleRetry();
       }
       draw();
     }
 
     async function pingBoard() {
-      const res = await fetch('/api/ping');
-      const data = await res.json();
-      document.getElementById('log').textContent = JSON.stringify(data, null, 2);
-      if (data.ok && data.reply) {
-        lastHw = data.reply;
-        document.getElementById('usbStatus').textContent = `USB LIVE · BAT ${lastHw.bat}% · FW ${lastHw.fw}`;
-      } else {
-        document.getElementById('usbStatus').textContent = 'USB: Waiting for board…';
+      try {
+        const res = await fetch('/api/ping');
+        const data = await res.json();
+        document.getElementById('log').textContent = JSON.stringify(data, null, 2);
+        if (data.ok && data.reply) {
+          usbConnected = true;
+          lastHw = data.reply;
+          document.getElementById('usbStatus').textContent = `USB LIVE · BAT ${lastHw.bat}% · FW ${lastHw.fw}`;
+        } else if (!data.ok) {
+          usbConnected = false;
+          document.getElementById('usbStatus').textContent = 'USB: Unplugged (retrying…)';
+          scheduleRetry();
+        } else {
+          usbConnected = false;
+          document.getElementById('usbStatus').textContent = 'USB: Waiting for board…';
+          scheduleRetry();
+        }
+      } catch {
+        usbConnected = false;
+        document.getElementById('usbStatus').textContent = 'USB: Studio server offline';
+        scheduleRetry();
       }
       draw();
     }
