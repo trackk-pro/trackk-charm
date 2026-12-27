@@ -134,7 +134,8 @@
       <div class="card">
         <h2>Push Run &amp; Speak on Hardware Speaker</h2>
         <div class="btn-row">
-          <button class="primary" onclick="pushPreset('tremblant')">Flying Mile · 68.4 km/h (Speak)</button>
+          <button class="primary" onclick="pushPreset('catedralChewy')">Chewy · Catedral 2000 (48.5 km/h Real)</button>
+          <button class="accent" onclick="pushPreset('tremblant')">Flying Mile · 68.4 km/h (Demo)</button>
           <button class="accent" onclick="pushPreset('heelLight')">Heel-Light Run · Coaching Cue</button>
           <button class="accent" onclick="pushPreset('mach')">Mach Chicken · 81.2 km/h</button>
           <button onclick="sendUsb({t:'say'})">Speak Now</button>
@@ -165,6 +166,14 @@
   </main>
   <script>
     const PRESETS = {
+      catedralChewy: {
+        t: 'run', ord: 5, sport: 'snowboard', units: 'metric', speak: 1,
+        trail: 'Catedral 2000', diff: 'blue', spd: 48.5, turns: 22, toe: 12, heel: 10, sw: 0,
+        drop: 0, dist: 366, dur: 35, g: 2.8, chat: 0.79,
+        trk: [554,0,20,538,17,22,529,41,26,519,74,31,508,114,39,491,152,40,484,187,35,467,225,39,465,266,39,447,302,36,445,343,37,436,381,36,440,420,36,439,463,40,447,508,45,434,545,38,445,575,36,470,599,33,492,635,35,513,669,38,530,714,46,519,756,41,527,787,39,538,842,48,530,886,46,561,915,36,568,960,44,554,1000,42],
+        kinds: 'TTHTHTHTHTHTHTHTHTHTHT',
+        loads: [13,22,18,18,21,20,16,16,20,16,24,15,20,18,24,18,28,22,27,24,27,16]
+      },
       tremblant: {
         t: 'run', ord: 4, sport: 'snowboard', units: 'metric', speak: 1,
         trail: 'Flying Mile', diff: 'blue', spd: 68.4, turns: 32, toe: 16, heel: 16, sw: 4,
