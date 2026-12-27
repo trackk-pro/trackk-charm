@@ -4,6 +4,10 @@
 #include <SensorQMI8658.hpp>
 #include "charm_config.h"
 
+#if CHARM_TOUCH_DRIVER == CHARM_TOUCH_CST9217
+#include <touch/TouchDrvCST92xx.h>
+#endif
+
 enum TouchGestureKind : uint8_t {
   GESTURE_NONE = 0,
   GESTURE_TAP = 1,
@@ -24,7 +28,15 @@ class CharmTouchImu {
  public:
   bool beginTouch(TwoWire& wire) {
     wire_ = &wire;
-    // Hardware reset pulse per Waveshare FT3168 init timing
+#if CHARM_TOUCH_DRIVER == CHARM_TOUCH_CST9217
+    cst92_.setPins(TOUCH_RST_PIN, TOUCH_INT_PIN);
+    touchOk_ = cst92_.begin(wire, TOUCH_I2C_ADDR, I2C_SDA_PIN, I2C_SCL_PIN);
+    if (touchOk_) {
+      cst92_.setMaxCoordinates(LCD_WIDTH, LCD_HEIGHT);
+    }
+    return touchOk_;
+#else
+#if TOUCH_RST_PIN >= 0
     pinMode(TOUCH_RST_PIN, OUTPUT);
     digitalWrite(TOUCH_RST_PIN, HIGH);
     delay(1);
@@ -32,16 +44,18 @@ class CharmTouchImu {
     delay(20);
     digitalWrite(TOUCH_RST_PIN, HIGH);
     delay(50);
-
+#endif
+#if TOUCH_INT_PIN >= 0
     pinMode(TOUCH_INT_PIN, INPUT_PULLUP);
-
-    // Put FT3168 into active mode (reg 0xA5 = 0x00 active, or 0x01 monitor)
-    wire_->beginTransmission(FT3168_ADDR);
+#endif
+    // Put FT3168 into active mode (reg 0xA5 = 0x00)
+    wire_->beginTransmission(TOUCH_I2C_ADDR);
     wire_->write(0xA5);
     wire_->write(0x00);
     uint8_t err = wire_->endTransmission();
     touchOk_ = (err == 0);
     return touchOk_;
+#endif
   }
 
   bool beginImu(TwoWire& wire) {
@@ -82,20 +96,36 @@ class CharmTouchImu {
     if (now - lastTouchPollMs_ < 25) return ev;
     lastTouchPollMs_ = now;
 
+    bool pressed = false;
+    int16_t x = curX_;
+    int16_t y = curY_;
+
+#if CHARM_TOUCH_DRIVER == CHARM_TOUCH_CST9217
+    int16_t tx[2] = {0, 0};
+    int16_t ty[2] = {0, 0};
+    uint8_t fingers = cst92_.getPoint(tx, ty, 2);
+    if (fingers > 0) {
+      pressed = true;
+      x = constrain(tx[0], 0, LCD_WIDTH - 1);
+      y = constrain(ty[0], 0, LCD_HEIGHT - 1);
+    }
+#else
     uint8_t buf[5] = {0};
     if (!readFt3168(0x02, buf, 5)) {
-      // FT3168 occasionally NACKs first read after idle; single quick retry
       delay(2);
       if (!readFt3168(0x02, buf, 5)) return ev;
     }
-
     uint8_t fingers = buf[0] & 0x0F;
     if (fingers > 0 && fingers <= 2) {
-      int16_t x = ((int16_t)(buf[1] & 0x0F) << 8) | buf[2];
-      int16_t y = ((int16_t)(buf[3] & 0x0F) << 8) | buf[4];
+      pressed = true;
+      x = ((int16_t)(buf[1] & 0x0F) << 8) | buf[2];
+      y = ((int16_t)(buf[3] & 0x0F) << 8) | buf[4];
       x = constrain(x, 0, LCD_WIDTH - 1);
       y = constrain(y, 0, LCD_HEIGHT - 1);
+    }
+#endif
 
+    if (pressed) {
       if (!down_) {
         down_ = true;
         holdCompleted_ = false;
@@ -180,7 +210,6 @@ class CharmTouchImu {
     IMUdata acc;
     if (!qmi_.getAccelerometer(acc.x, acc.y, acc.z)) return;
 
-    // Low-pass filter for smooth G-bubble
     ax_ = ax_ * 0.65f + acc.x * 0.35f;
     ay_ = ay_ * 0.65f + acc.y * 0.35f;
     az_ = az_ * 0.65f + acc.z * 0.35f;
@@ -188,7 +217,7 @@ class CharmTouchImu {
     ayOut = ay_;
     azOut = az_;
 
-    // Paul O'Brien-inspired lift-to-wake: detect transition from resting flat/down to facing rider
+    // Paul O'Brien-inspired lift-to-wake: flat/down -> upright facing rider
     float mag = sqrtf(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z);
     bool upright = (acc.z > 0.55f && fabsf(acc.x) < 0.65f);
     if (upright && !wasUpright_ && (now - lastLiftMs_ > 2500)) {
@@ -197,7 +226,7 @@ class CharmTouchImu {
     }
     wasUpright_ = upright;
 
-    // Double-shake / sharp wrist flick (> 2.35 G spike twice within 700 ms) -> speak last run
+    // Double-shake / sharp wrist flick (> 2.35 G spike twice within 750 ms) -> speak last run
     if (mag > 2.35f && (now - lastSpikeMs_ > 180)) {
       if (now - lastSpikeMs_ < 750 && (now - lastShakeMs_ > 3500)) {
         shakeTriggered = true;
@@ -208,14 +237,18 @@ class CharmTouchImu {
   }
 
  private:
+#if CHARM_TOUCH_DRIVER == CHARM_TOUCH_FT3168
   bool readFt3168(uint8_t reg, uint8_t* dst, size_t len) {
-    wire_->beginTransmission(FT3168_ADDR);
+    wire_->beginTransmission(TOUCH_I2C_ADDR);
     wire_->write(reg);
     if (wire_->endTransmission(false) != 0) return false;
-    if (wire_->requestFrom((uint8_t)FT3168_ADDR, (uint8_t)len) != len) return false;
+    if (wire_->requestFrom((uint8_t)TOUCH_I2C_ADDR, (uint8_t)len) != len) return false;
     for (size_t i = 0; i < len; i++) dst[i] = wire_->read();
     return true;
   }
+#else
+  TouchDrvCST92xx cst92_;
+#endif
 
   TwoWire* wire_ = nullptr;
   SensorQMI8658 qmi_;

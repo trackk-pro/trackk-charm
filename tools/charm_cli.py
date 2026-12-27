@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""USB Serial CLI for talking to Trackk 'The Charm' (Waveshare ESP32-S3-Touch-AMOLED-2.06)."""
+"""Cross-platform USB Serial CLI for talking to Trackk 'The Charm'."""
 from __future__ import annotations
 
 import argparse
@@ -45,10 +45,25 @@ DEMO_TREMBLANT = {
 
 
 def resolve_port(preferred: str) -> str:
-    if Path(preferred).exists():
+    if preferred and preferred != "auto" and Path(preferred).exists():
         return preferred
-    matches = sorted(glob.glob("/dev/cu.usbmodem*"))
-    return matches[0] if matches else preferred
+    try:
+        from serial.tools import list_ports
+
+        ports = list(list_ports.comports())
+        for p in ports:
+            if p.vid == 0x303A:
+                return p.device
+        for p in ports:
+            if any(tok in p.device.lower() for tok in ("usbmodem", "ttyacm", "com")):
+                return p.device
+    except Exception:
+        pass
+    for pattern in ("/dev/cu.usbmodem*", "/dev/ttyACM*"):
+        matches = sorted(glob.glob(pattern))
+        if matches:
+            return matches[0]
+    raise RuntimeError("No ESP32-S3 USB serial port detected. Pass --port explicitly.")
 
 
 def send_and_read(port: str, payload: dict, wait_s: float = 2.0) -> list[dict]:
@@ -89,9 +104,9 @@ def send_and_read(port: str, payload: dict, wait_s: float = 2.0) -> list[dict]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Control & verify Trackk Charm over USB serial.")
-    parser.add_argument("--port", default="/dev/cu.usbmodem101")
+    parser.add_argument("--port", default="auto", help="Serial port or 'auto' to detect Espressif USB.")
     parser.add_argument("--verify", action="store_true", help="Ping Charm and verify all hardware subsystems.")
-    parser.add_argument("--demo-tremblant", action="store_true", help="Push Mont-Tremblant Flying Mile run.")
+    parser.add_argument("--demo-tremblant", action="store_true", help="Push Mont-Tremblant Flying Mile demo run.")
     parser.add_argument("--speak", action="store_true", help="Make the Charm speak the run.")
     parser.add_argument("--page", type=int, default=None, help="Switch Charm screen (0..3).")
     args = parser.parse_args()

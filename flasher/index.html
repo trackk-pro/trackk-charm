@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Trackk — The Charm · WebSerial Firmware Installer</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot"></span>
+        <span>trackk</span>
+        <span class="sep">/</span>
+        <strong>The Charm</strong>
+      </div>
+      <div class="links">
+        <a href="https://github.com/trackk-pro/trackk-charm" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://github.com/trackk-pro/trackk-charm/blob/main/PROTOCOL.md" target="_blank" rel="noreferrer">Protocol</a>
+        <a href="https://github.com/paulobrien/muse-gadget" target="_blank" rel="noreferrer">Thx Paul O'Brien</a>
+      </div>
+    </header>
+
+    <main class="card">
+      <div id="unsupported" class="banner warn" hidden>
+        WebSerial requires <strong>Google Chrome</strong>, <strong>Microsoft Edge</strong>, or <strong>Brave</strong> on desktop (macOS, Windows, or Linux). Safari and Firefox cannot flash USB serial devices directly.
+      </div>
+
+      <section id="step1">
+        <p class="eyebrow">Step 1 of 4 · Choose your board</p>
+        <h1>Install Trackk Charm</h1>
+        <p class="lead">
+          Turn a Waveshare ESP32-S3 Touch AMOLED wearable into a clip-on snowboarding speed display, voice coach, and glove remote. Pick the exact part number printed on your PCB.
+        </p>
+
+        <div id="boardList" class="boards">
+          <div class="loading">Loading firmware manifest…</div>
+        </div>
+
+        <label class="check-row">
+          <input id="confirmBoard" type="checkbox" />
+          <span id="confirmBoardLabel">Confirm your board model before connecting.</span>
+        </label>
+
+        <button id="btnConnect" class="primary" disabled>Connect via USB &rarr;</button>
+        <p class="hint">No flash is written when connecting. You will save a factory backup first.</p>
+      </section>
+
+      <section id="step2" hidden>
+        <p class="eyebrow">Step 2 of 4 · Safety backup</p>
+        <h1>Back up your factory flash</h1>
+        <p class="lead">
+          Before writing Trackk Charm, save a private 4 MB snapshot of your board's existing firmware so you can always restore it later. Keep USB plugged in until the download finishes.
+        </p>
+
+        <div class="info-box" id="chipInfo">Detecting ESP32-S3…</div>
+
+        <div class="progress-wrap" id="backupProgWrap" hidden>
+          <div class="progress-bar"><div class="progress-fill" id="backupProgFill"></div></div>
+          <span class="progress-txt" id="backupProgTxt">0%</span>
+        </div>
+
+        <div class="actions">
+          <button id="btnBackup" class="primary">Download 4 MB Backup &darr;</button>
+          <button id="btnSkipBackup" class="secondary">I already have a backup</button>
+          <button id="btnDisconnect1" class="ghost">Cancel &amp; Restart Board</button>
+        </div>
+        <p class="hint" id="backupHash"></p>
+      </section>
+
+      <section id="step3" hidden>
+        <p class="eyebrow">Step 3 of 4 · Flash firmware</p>
+        <h1 id="flashTitle">Install firmware</h1>
+        <p class="lead">
+          Every binary is verified against its SHA-256 digest in <code>firmware/manifest.json</code> before writing. Your upper flash beyond 16 MB is left untouched on 32 MB boards.
+        </p>
+
+        <div class="info-box" id="flashSummary"></div>
+
+        <label class="check-row">
+          <input id="confirmFlash" type="checkbox" />
+          <span>I have a backup and want to install Trackk Charm on this board.</span>
+        </label>
+
+        <div class="progress-wrap" id="flashProgWrap" hidden>
+          <div class="progress-bar"><div class="progress-fill" id="flashProgFill"></div></div>
+          <span class="progress-txt" id="flashProgTxt">0%</span>
+        </div>
+
+        <div class="actions">
+          <button id="btnFlash" class="primary" disabled>Flash Firmware &rarr;</button>
+          <button id="btnDisconnect2" class="ghost">Cancel &amp; Restart Board</button>
+        </div>
+      </section>
+
+      <section id="step4" hidden>
+        <p class="eyebrow">Step 4 of 4 · Done</p>
+        <h1>Trackk Charm is ready</h1>
+        <p class="lead">
+          Your board is restarting with Trackk Charm. You should hear the chime and see the Top Speed screen light up within a couple of seconds.
+        </p>
+        <div class="info-box">
+          <strong>Pair with Trackk</strong><br />
+          Open Trackk on your phone, go to <strong>Profile &rarr; Your setup &rarr; The Charm</strong>, tap <strong>Find nearby Charm</strong>, and pair with <code>Trackk Charm</code>.
+        </div>
+        <div class="actions">
+          <button id="btnRestart" class="primary">Flash Another Board</button>
+        </div>
+      </section>
+
+      <details class="console-box">
+        <summary>Serial &amp; checksum log</summary>
+        <pre id="consoleLog">Ready.</pre>
+      </details>
+    </main>
+
+    <footer class="foot">
+      Inspired by <strong>Paul O'Brien (@paulobrien · MoDaCo)</strong> and his Waveshare Muse Gadget flasher workflow.
+      MIT License &middot; <a href="https://github.com/trackk-pro/trackk-charm" target="_blank" rel="noreferrer">trackk-pro/trackk-charm</a>
+    </footer>
+  </div>
+
+  <script type="module" src="flasher.js"></script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 .venv/
 .pio/
 backups/*.bin
+backups/LAST-BACKUP.local.md
 __pycache__/
 *.pyc
 .DS_Store

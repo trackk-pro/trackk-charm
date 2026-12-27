@@ -1,0 +1,20 @@
+{
+  "name": "Trackk Charm High-Contrast AMOLED Palette",
+  "colors": {
+    "bg":        { "hex": "#000000", "rgb565": "0x0000", "role": "True black AMOLED canvas" },
+    "card":      { "hex": "#101622", "rgb565": "0x10A4", "role": "Primary card fill" },
+    "cardHi":    { "hex": "#1A2436", "rgb565": "0x1926", "role": "Highlighted pill and cue card fill" },
+    "border":    { "hex": "#2D3E58", "rgb565": "0x29EB", "role": "Card outline" },
+    "white":     { "hex": "#FFFFFF", "rgb565": "0xFFFF", "role": "Primary text" },
+    "muted":     { "hex": "#8EA0BA", "rgb565": "0x8D17", "role": "Secondary labels" },
+    "dim":       { "hex": "#52627A", "rgb565": "0x530F", "role": "Grid lines and inactive dots" },
+    "emerald":   { "hex": "#10D694", "rgb565": "0x16B2", "role": "Active link, voice, balanced symmetry" },
+    "toe":       { "hex": "#38BDF8", "rgb565": "0x3DFF", "role": "Toe-side edge load (Palette C)" },
+    "heel":      { "hex": "#FB923C", "rgb565": "0xFC87", "role": "Heel-side edge load (Palette C)" },
+    "switch":    { "hex": "#A78BFA", "rgb565": "0xA45F", "role": "Switch turn accent" },
+    "amber":     { "hex": "#FBBF24", "rgb565": "0xFDF4", "role": "Caution, pause, asymmetry cue" },
+    "red":       { "hex": "#F43F5E", "rgb565": "0xF1EB", "role": "Recording live and >=65 km/h apex" },
+    "blueTrail": { "hex": "#3B82F6", "rgb565": "0x3C1E", "role": "Intermediate trail badge" },
+    "greenTrail":{ "hex": "#22C55E", "rgb565": "0x262B", "role": "Easy trail badge" }
+  }
+}

@@ -10,7 +10,7 @@
 #include "pmu_axp2101.h"
 #include "touch_imu.h"
 
-// Trackk "The Charm" — ESP32-S3-Touch-AMOLED-2.06 Firmware
+// Trackk "The Charm" hardware-agnostic ESP32-S3 AMOLED firmware.
 // Inspired by Paul O'Brien (@paulobrien / MoDaCo) and his Waveshare Muse Gadget work.
 
 static CharmPmu gPmu;
@@ -145,11 +145,14 @@ void setup() {
 
   Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN, 400000);
 
-  // 1. Enable AXP2101 rails FIRST before powering CO5300/FT3168/QMI8658/ES8311
+  // 1. Pulse TCA9554 panel/touch reset on boards using an I2C expander, then enable AXP2101 rails.
+#if CHARM_HAS_TCA9554
+  CharmPmu::resetTca9554(Wire);
+#endif
   gHw.pmuOk = gPmu.begin(Wire);
   gPmu.readStatus(gHw.batteryPct, gHw.usbVbus);
 
-  // 2. Display (410x502 QSPI AMOLED with PSRAM Arduino_Canvas)
+  // 2. Display (board-profile QSPI AMOLED with PSRAM Arduino_Canvas)
   gHw.displayOk = gUi.begin();
 
   // 3. Touch, 6-axis IMU, and physical BOOT button
@@ -228,28 +231,28 @@ void loop() {
     gAudio.playTone(540, 24);
     gDirty = true;
   } else if (tev.kind == GESTURE_TAP) {
-    if (gPage == 0 && tev.y >= 380) {
-      // Tap speaker pill: interrupt if speaking, else speak last run
+    const CharmLayout& ui = gUi.layout();
+    if (gPage == 0 && ui.hitSpeakButton(tev.x, tev.y)) {
       if (gAudio.isSpeaking()) gAudio.stopSpeaking();
       else gAudio.speakRunReport(gRun);
       gDirty = true;
-    } else if (gPage == 1 && tev.y < 105) {
+    } else if (gPage == 1 && ui.hitLensToggle(tev.x, tev.y)) {
       gTrackLens = (gTrackLens == LENS_SPEED) ? LENS_POLARITY : LENS_SPEED;
       gAudio.playTone(720, 24);
       gDirty = true;
-    } else if (gPage == 3 && tev.y >= 324 && tev.y <= 388) {
+    } else if (gPage == 3 && ui.hitLiftWakeToggle(tev.x, tev.y)) {
       gLiftWakeOn = !gLiftWakeOn;
       gAudio.playTone(gLiftWakeOn ? 840 : 480, 35);
       gDirty = true;
     }
-  } else if (tev.kind == GESTURE_HOLD_TICK && gPage == 3 && tev.x < 230 && tev.y > 120 && tev.y < 320) {
+  } else if (tev.kind == GESTURE_HOLD_TICK && gPage == 3 && gUi.layout().hitHoldRing(tev.x, tev.y)) {
     uint8_t step = (uint8_t)min<uint32_t>(tev.holdMs / 500, 3);
     if (step > gHoldBeepStep) {
       gHoldBeepStep = step;
       gAudio.playHoldTick(step - 1);
     }
     gDirty = true;
-  } else if (tev.kind == GESTURE_HOLD_COMPLETE && gPage == 3 && tev.x < 230 && tev.y > 120 && tev.y < 320) {
+  } else if (tev.kind == GESTURE_HOLD_COMPLETE && gPage == 3 && gUi.layout().hitHoldRing(tev.x, tev.y)) {
     gAudio.playHoldTick(3);
     gHoldBeepStep = 0;
     if (gRec.status == REC_RECORDING) {
@@ -286,8 +289,8 @@ void loop() {
   if (gUi.isScreenOn() && (gDirty || (animating && now - gLastRenderMs >= minInterval))) {
     gLastRenderMs = now;
     gDirty = false;
-    uint32_t holdMs = (gPage == 3 && gInput.isTouching() && gInput.touchX() < 230 &&
-                       gInput.touchY() > 120 && gInput.touchY() < 320)
+    uint32_t holdMs = (gPage == 3 && gInput.isTouching() &&
+                       gUi.layout().hitHoldRing(gInput.touchX(), gInput.touchY()))
                           ? gInput.currentHoldMs()
                           : 0;
     gUi.render(gPage, gRun, gRec, gHw, gAudio.isSpeaking(), gAudio.currentLevel(),

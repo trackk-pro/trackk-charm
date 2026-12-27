@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Generate an on-device 16 kHz 4-bit IMA-ADPCM snowboard coach voice bank.
 
-Uses macOS `/usr/bin/say` + `ffmpeg` speech shaping (high-pass + dynamic leveling
-tuned for miniature wearable speakers like the Waveshare 2.06" ES8311/NS4150B),
-then encodes every clip to compact 4-bit IMA-ADPCM (~8 KB/s) in `include/voice_bank.h`.
+Uses macOS `say` + `ffmpeg` speech shaping (high-pass + dynamic leveling tuned for
+miniature wearable speakers like the Waveshare ES8311/NS4150B), then encodes every
+clip to compact 4-bit IMA-ADPCM (~8 KB/s) in `include/voice_bank.h`.
+
+Pass `--voice`, `--rate`, or `--phrases assets/voice/phrases.json` to localize or
+swap voices for EN, FR, or ZH voice banks.
 """
 from __future__ import annotations
 
+import argparse
+import json
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -14,9 +20,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_HEADER = ROOT / "include" / "voice_bank.h"
+DEFAULT_PHRASES = ROOT / "assets" / "voice" / "phrases.json"
 SAMPLE_RATE = 16000
-VOICE = "Samantha"
-RATE_WPM = "194"
+DEFAULT_VOICE = "Samantha"
+DEFAULT_RATE_WPM = "194"
 
 INDEX_TABLE = [
     -1, -1, -1, -1, 2, 4, 6, 8,
@@ -35,7 +42,7 @@ STEP_TABLE = [
     15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
 ]
 
-CLIPS: list[tuple[str, str]] = [
+DEFAULT_CLIPS: list[tuple[str, str]] = [
     ("V_0", "zero"),
     ("V_1", "one"),
     ("V_2", "two"),
@@ -90,6 +97,13 @@ CLIPS: list[tuple[str, str]] = [
     ("V_PAUSED", "Ride paused."),
     ("V_RUN_SEALED", "Run sealed."),
 ]
+
+
+def load_clips(phrases_path: Path | None) -> list[tuple[str, str]]:
+    if phrases_path and phrases_path.exists():
+        raw = json.loads(phrases_path.read_text(encoding="utf-8"))
+        return [(str(item["id"]), str(item["text"])) for item in raw]
+    return DEFAULT_CLIPS
 
 
 def encode_ima_adpcm(samples: list[int]) -> bytes:
@@ -149,11 +163,17 @@ def encode_ima_adpcm(samples: list[int]) -> bytes:
     return bytes(out)
 
 
-def synth_clip(text: str, tmpdir: Path, slug: str) -> tuple[bytes, int]:
+def find_bin(name: str, fallback: str) -> str:
+    return shutil.which(name) or fallback
+
+
+def synth_clip(text: str, tmpdir: Path, slug: str, voice: str, rate: str) -> tuple[bytes, int]:
     aiff = tmpdir / f"{slug}.aiff"
     raw = tmpdir / f"{slug}.pcm"
+    say_bin = find_bin("say", "/usr/bin/say")
+    ffmpeg_bin = find_bin("ffmpeg", "/opt/homebrew/bin/ffmpeg")
     subprocess.run(
-        ["/usr/bin/say", "-v", VOICE, "-r", RATE_WPM, "-o", str(aiff), text],
+        [say_bin, "-v", voice, "-r", rate, "-o", str(aiff), text],
         check=True,
     )
     af = (
@@ -165,7 +185,7 @@ def synth_clip(text: str, tmpdir: Path, slug: str) -> tuple[bytes, int]:
     )
     subprocess.run(
         [
-            "/opt/homebrew/bin/ffmpeg",
+            ffmpeg_bin,
             "-y",
             "-v",
             "error",
@@ -191,15 +211,23 @@ def synth_clip(text: str, tmpdir: Path, slug: str) -> tuple[bytes, int]:
 
 
 def main() -> int:
-    OUT_HEADER.parent.mkdir(parents=True, exist_ok=True)
+    parser = argparse.ArgumentParser(description="Rebuild include/voice_bank.h IMA-ADPCM clips.")
+    parser.add_argument("--voice", default=DEFAULT_VOICE, help="macOS say voice name (e.g. Samantha, Thomas, Tingting).")
+    parser.add_argument("--rate", default=DEFAULT_RATE_WPM, help="Speech rate in words per minute.")
+    parser.add_argument("--phrases", type=Path, default=DEFAULT_PHRASES, help="JSON file of {id, text} entries.")
+    parser.add_argument("--out", type=Path, default=OUT_HEADER, help="Output header path.")
+    args = parser.parse_args()
+
+    clips = load_clips(args.phrases)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     total_bytes = 0
     total_samples = 0
     entries: list[tuple[str, bytes, int, str]] = []
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        for clip_id, text in CLIPS:
-            data, sample_count = synth_clip(text, tmp, clip_id.lower())
+        for clip_id, text in clips:
+            data, sample_count = synth_clip(text, tmp, clip_id.lower(), args.voice, args.rate)
             entries.append((clip_id, data, sample_count, text))
             total_bytes += len(data)
             total_samples += sample_count
@@ -240,9 +268,9 @@ def main() -> int:
     lines.append("};")
     lines.append("")
 
-    OUT_HEADER.write_text("\n".join(lines), encoding="utf-8")
+    args.out.write_text("\n".join(lines), encoding="utf-8")
     print(
-        f"Wrote {OUT_HEADER} ({len(entries)} clips, {total_bytes:,} bytes, "
+        f"Wrote {args.out} ({len(entries)} clips, {total_bytes:,} bytes, "
         f"{total_samples / SAMPLE_RATE:.1f}s of 16 kHz IMA-ADPCM audio)"
     )
     return 0

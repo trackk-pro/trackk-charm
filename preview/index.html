@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>8791 · The Charm Studio (ESP32-S3-Touch-AMOLED-2.06) · 2026-12-27 15:35</title>
+  <title>8791 · The Charm Studio (Hardware-Agnostic Preview)</title>
   <style>
     :root {
       --bg: #070b14;
@@ -61,6 +61,20 @@
       border: 4px solid #2b3446;
       box-shadow: 0 28px 80px rgba(0, 0, 0, 0.7), inset 0 0 0 2px #0f172a;
       width: 446px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-radius 0.25s ease, width 0.25s ease;
+    }
+    .bezel.round {
+      border-radius: 999px;
+      width: 446px;
+      height: 446px;
+      padding: 18px;
+    }
+    .bezel.compact {
+      width: 404px;
+      border-radius: 48px;
     }
     canvas {
       display: block;
@@ -69,19 +83,32 @@
       border-radius: 40px;
       background: #000;
       cursor: pointer;
+      transition: border-radius 0.25s ease, width 0.25s ease, height 0.25s ease;
     }
-    .controls {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
+    .bezel.round canvas {
+      width: 402px;
+      height: 402px;
+      border-radius: 999px;
     }
+    .bezel.compact canvas {
+      width: 368px;
+      height: 448px;
+      border-radius: 34px;
+    }
+    .controls { display: flex; flex-direction: column; gap: 16px; }
     .card {
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 18px;
       padding: 18px;
     }
-    .card h2 { margin: 0 0 12px; font-size: 16px; color: var(--emerald); text-transform: uppercase; letter-spacing: 0.06em; }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 14px;
+      color: var(--emerald);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
     .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
     button {
       background: #1a2436;
@@ -94,6 +121,7 @@
       cursor: pointer;
     }
     button:hover { border-color: var(--emerald); }
+    button.active { background: #102a42; border-color: var(--toe); color: #e0f2fe; }
     button.primary { background: #0a3c2d; border-color: var(--emerald); color: #d1fae5; }
     button.accent { background: #102a42; border-color: var(--toe); color: #e0f2fe; }
     pre {
@@ -109,18 +137,31 @@
       white-space: pre-wrap;
     }
     .meta { color: var(--muted); font-size: 13px; line-height: 1.5; }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; }
+      .bezel { margin: 0 auto; }
+    }
   </style>
 </head>
 <body>
   <header>
-    <h1>8791 · The Charm Studio · Waveshare ESP32-S3-Touch-AMOLED-2.06</h1>
-    <span class="badge" id="usbStatus">USB: Checking /dev/cu.usbmodem101…</span>
+    <h1>8791 · The Charm Studio · v0.2.0</h1>
+    <span class="badge" id="usbStatus">Device: Checking USB &amp; BLE…</span>
   </header>
   <main>
-    <div class="bezel">
+    <div class="bezel" id="bezel">
       <canvas id="screen" width="410" height="502"></canvas>
     </div>
     <div class="controls">
+      <div class="card">
+        <h2>Board Shape Preview</h2>
+        <div class="btn-row">
+          <button id="b206" class="active" onclick="setBoardShape('rect206')">2.06" Rect (410×502)</button>
+          <button id="b18" onclick="setBoardShape('rect18')">1.8" Rect (368×448)</button>
+          <button id="b175c" onclick="setBoardShape('round175c')">1.75C Round (466×466)</button>
+        </div>
+      </div>
+
       <div class="card">
         <h2>Screens (Mirrored Live to Hardware)</h2>
         <div class="btn-row">
@@ -132,12 +173,12 @@
       </div>
 
       <div class="card">
-        <h2>Push Run &amp; Speak on Hardware Speaker</h2>
+        <h2>Push Sample Run &amp; Speak on Hardware Speaker</h2>
         <div class="btn-row">
-          <button class="primary" onclick="pushPreset('catedralChewy')">Chewy · Catedral 2000 (48.5 km/h Real)</button>
-          <button class="accent" onclick="pushPreset('tremblant')">Flying Mile · 68.4 km/h (Demo)</button>
-          <button class="accent" onclick="pushPreset('heelLight')">Heel-Light Run · Coaching Cue</button>
-          <button class="accent" onclick="pushPreset('mach')">Mach Chicken · 81.2 km/h</button>
+          <button class="primary" onclick="pushPreset('catedral')">Cerro Catedral · 2000 (48.5 km/h)</button>
+          <button class="accent" onclick="pushPreset('tremblant')">Mont-Tremblant · Flying Mile (68.4 km/h)</button>
+          <button class="accent" onclick="pushPreset('whistler')">Whistler · Peak to Creek (54.2 km/h)</button>
+          <button class="accent" onclick="pushPreset('mach')">Mach Chicken Demo (81.2 km/h)</button>
           <button onclick="sendUsb({t:'say'})">Speak Now</button>
           <button onclick="sendUsb({t:'mute'})">Mute</button>
         </div>
@@ -155,7 +196,7 @@
       </div>
 
       <div class="card">
-        <h2>Hardware Serial Reply &amp; Attribution</h2>
+        <h2>Hardware Reply &amp; Attribution</h2>
         <pre id="log">Waiting for hardware ping…</pre>
         <p class="meta" style="margin-top:12px;">
           Inspired by <strong>Paul O'Brien (@paulobrien · MoDaCo)</strong> and his Waveshare ESP32-S3 Muse Gadget builds.
@@ -166,7 +207,7 @@
   </main>
   <script>
     const PRESETS = {
-      catedralChewy: {
+      catedral: {
         t: 'run', ord: 5, sport: 'snowboard', units: 'metric', speak: 1,
         trail: 'Catedral 2000', diff: 'blue', spd: 48.5, turns: 22, toe: 12, heel: 10, sw: 0,
         drop: 0, dist: 366, dur: 35, g: 2.8, chat: 0.79,
@@ -182,17 +223,17 @@
         kinds: 'THTHTHTHTHTHTHTHTHTHthTHTHTH',
         loads: [11,12,14,13,16,15,18,17,20,19,21,20,19,18,18,17,17,16,16,15,13,12,16,15,15,14,12,10]
       },
-      heelLight: {
-        t: 'run', ord: 5, sport: 'snowboard', units: 'metric', speak: 1,
-        trail: 'Nansen Haut', diff: 'green', spd: 51.6, turns: 26, toe: 13, heel: 13, sw: 0,
-        drop: 245, dist: 1620, dur: 158, g: 1.9, chat: 0.24,
-        trk: [480,35,20,390,90,30,590,150,37,370,220,44,610,295,48,360,375,51,630,455,52,390,540,47,600,625,44,410,710,40,560,795,35,450,875,28,510,945,18,500,985,8],
+      whistler: {
+        t: 'run', ord: 3, sport: 'snowboard', units: 'metric', speak: 1,
+        trail: 'Peak to Creek', diff: 'green', spd: 54.2, turns: 26, toe: 13, heel: 13, sw: 0,
+        drop: 420, dist: 2140, dur: 168, g: 1.9, chat: 0.22,
+        trk: [480,35,20,390,90,30,590,150,37,370,220,44,610,295,48,360,375,51,630,455,54,390,540,49,600,625,44,410,710,40,560,795,35,450,875,28,510,945,18,500,985,8],
         kinds: 'THTHTHTHTHTHTHTHTHTHTHTHTH',
         loads: [17,11,18,12,19,12,18,13,19,11,17,12,18,11,17,12,16,11,17,11,15,10,16,11,15,10]
       },
       mach: {
         t: 'run', ord: 6, sport: 'snowboard', units: 'metric', speak: 1,
-        trail: 'McCulloch', diff: 'black', spd: 81.2, turns: 22, toe: 11, heel: 11, sw: 2,
+        trail: 'Fall Line Demo', diff: 'black', spd: 81.2, turns: 22, toe: 11, heel: 11, sw: 2,
         drop: 388, dist: 1490, dur: 96, g: 2.4, chat: 0.16,
         trk: [500,25,35,390,110,54,640,200,66,340,300,74,670,410,81,350,520,79,640,630,72,390,740,63,590,840,50,460,920,34,510,985,12],
         kinds: 'THTHTHTHTHthTHTHTHTHTH',
@@ -203,10 +244,21 @@
     let page = 0;
     let run = PRESETS.tremblant;
     let lens = 'speed';
-    let lastHw = { bat: 100, usb: 1, link: 0 };
+    let lastHw = { bat: 100, usb: 1, link: 0, fw: '0.2.0' };
     let usbConnected = false;
     let retryTimer = null;
-    const ctx = document.getElementById('screen').getContext('2d');
+    const canvas = document.getElementById('screen');
+    const bezel = document.getElementById('bezel');
+    const ctx = canvas.getContext('2d');
+
+    function setBoardShape(shape) {
+      bezel.className = 'bezel' + (shape === 'round175c' ? ' round' : shape === 'rect18' ? ' compact' : '');
+      ['b206', 'b18', 'b175c'].forEach(id => document.getElementById(id).classList.remove('active'));
+      if (shape === 'rect206') document.getElementById('b206').classList.add('active');
+      if (shape === 'rect18') document.getElementById('b18').classList.add('active');
+      if (shape === 'round175c') document.getElementById('b175c').classList.add('active');
+      draw();
+    }
 
     function speedCol(kmh) {
       if (kmh >= 65) return '#f43f5e';
@@ -225,7 +277,6 @@
     function draw() {
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, 410, 502);
-      // Top pills
       rr(24, 16, 132, 30, 15, '#101622', lastHw.link ? '#10d694' : '#2d3e58');
       ctx.fillStyle = lastHw.link ? '#10d694' : '#38bdf8';
       ctx.beginPath(); ctx.arc(42, 31, 5, 0, Math.PI * 2); ctx.fill();
@@ -315,7 +366,7 @@
         rr(24, 342, 362, 126, 22, '#1a2436', '#10d694');
         ctx.fillStyle = '#10d694'; ctx.font = '700 13px system-ui'; ctx.fillText('COACH CUE', 42, 370);
         ctx.fillStyle = '#fff'; ctx.font = '800 22px system-ui';
-        ctx.fillText(run.spd >= 65 ? 'MACH CHICKEN!' : 'DRIVE HEEL EDGE EARLIER', 42, 405);
+        ctx.fillText(run.spd >= 65 ? 'MACH CHICKEN!' : 'BALANCED CARVE', 42, 405);
         ctx.fillStyle = '#94a3b8'; ctx.font = '600 14px system-ui';
         ctx.fillText('Bilateral per-turn G-load & chatter telemetry', 42, 438);
       } else {
@@ -326,7 +377,7 @@
         ctx.fillStyle = '#fff'; ctx.font = '700 16px system-ui'; ctx.fillText('HOLD 2.0s', 88, 220);
         ctx.fillStyle = '#10d694'; ctx.fillText('PAUSE / SPEAK', 70, 246);
         rr(24, 396, 362, 74, 18, '#1a2436', '#2d3e58');
-        ctx.fillStyle = '#10d694'; ctx.font = '700 15px system-ui'; ctx.fillText('THE CHARM v0.1.0', 40, 424);
+        ctx.fillStyle = '#10d694'; ctx.font = '700 15px system-ui'; ctx.fillText('CHARM v' + (lastHw.fw || '0.2.0'), 40, 424);
         ctx.fillStyle = '#94a3b8'; ctx.fillText("Thx Paul O'Brien (@paulobrien · MoDaCo)", 40, 452);
       }
 
@@ -353,10 +404,10 @@
       if (data.ok && data.reply && data.reply.t === 'hello') {
         usbConnected = true;
         lastHw = data.reply;
-        document.getElementById('usbStatus').textContent = `USB LIVE · BAT ${lastHw.bat}% · BLE ${lastHw.link ? 'LINKED' : 'ADV'}`;
+        document.getElementById('usbStatus').textContent = `LIVE · ${lastHw.board || 'Charm'} · BAT ${lastHw.bat}%`;
       } else if (!data.ok) {
         usbConnected = false;
-        document.getElementById('usbStatus').textContent = 'USB: Unplugged (retrying…)';
+        document.getElementById('usbStatus').textContent = 'Device: Unplugged (retrying…)';
         scheduleRetry();
       }
       draw();
@@ -370,19 +421,15 @@
         if (data.ok && data.reply) {
           usbConnected = true;
           lastHw = data.reply;
-          document.getElementById('usbStatus').textContent = `USB LIVE · BAT ${lastHw.bat}% · FW ${lastHw.fw}`;
-        } else if (!data.ok) {
-          usbConnected = false;
-          document.getElementById('usbStatus').textContent = 'USB: Unplugged (retrying…)';
-          scheduleRetry();
+          document.getElementById('usbStatus').textContent = `LIVE · ${lastHw.board || 'Charm'} · v${lastHw.fw}`;
         } else {
           usbConnected = false;
-          document.getElementById('usbStatus').textContent = 'USB: Waiting for board…';
+          document.getElementById('usbStatus').textContent = 'Device: Unplugged (retrying…)';
           scheduleRetry();
         }
       } catch {
         usbConnected = false;
-        document.getElementById('usbStatus').textContent = 'USB: Studio server offline';
+        document.getElementById('usbStatus').textContent = 'Device: Studio server offline';
         scheduleRetry();
       }
       draw();
@@ -401,9 +448,9 @@
       sendUsb(run);
     }
 
-    document.getElementById('screen').addEventListener('click', (e) => {
+    canvas.addEventListener('click', (e) => {
       const rect = e.target.getBoundingClientRect();
-      const y = e.clientY - rect.top;
+      const y = (e.clientY - rect.top) * (502 / rect.height);
       if (page === 0 && y > 380) sendUsb({ t: 'say' });
       else if (page === 1 && y < 105) { lens = lens === 'speed' ? 'polarity' : 'speed'; draw(); }
       else setPage((page + 1) % 4);

@@ -73,6 +73,10 @@ class CharmBleUsbLink {
     doc["t"] = "hello";
     doc["fw"] = CHARM_FW_VERSION;
     doc["name"] = CHARM_DEVICE_NAME;
+    doc["board"] = CHARM_BOARD_ID;
+    doc["shape"] = CHARM_SHAPE_STR;
+    doc["w"] = LCD_WIDTH;
+    doc["h"] = LCD_HEIGHT;
     doc["bat"] = hw.batteryPct;
     doc["usb"] = hw.usbVbus ? 1 : 0;
     doc["pmu"] = hw.pmuOk ? 1 : 0;

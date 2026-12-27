@@ -1,0 +1,125 @@
+{
+  "name": "Trackk \u2014 The Charm",
+  "fw_version": "0.2.0",
+  "protocol_version": 1,
+  "service_uuid": "7a4c0001-b5a3-f393-e0a9-e50e24dcca9e",
+  "boards": [
+    {
+      "id": "waveshare-s3-amoled-206",
+      "name": "Waveshare AMOLED 2.06\"",
+      "detail": "410 \u00d7 502 rect \u00b7 CO5300 \u00b7 FT3168 \u00b7 32 MB flash",
+      "shape": "rect",
+      "width": 410,
+      "height": 502,
+      "flash_mb": 32,
+      "status": "verified",
+      "status_label": "Verified on hardware",
+      "marking": "My board is the rectangular Waveshare ESP32-S3-Touch-AMOLED-2.06.",
+      "fw_version": "0.2.0",
+      "parts": [
+        {
+          "offset": 0,
+          "path": "firmware/waveshare-s3-amoled-206/bootloader.bin",
+          "size": 20096,
+          "sha256": "d852bf05de2c77f71cd624ef256a13e055e74e2294ed9bda3082f4af9cafcb9c"
+        },
+        {
+          "offset": 32768,
+          "path": "firmware/waveshare-s3-amoled-206/partitions.bin",
+          "size": 3072,
+          "sha256": "726ebf9fba22fde9ca53f799d6c6eb7bcaca6f6569d3c700d0e406d051fd0f80"
+        },
+        {
+          "offset": 57344,
+          "path": "firmware/waveshare-s3-amoled-206/boot_app0.bin",
+          "size": 8192,
+          "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
+        },
+        {
+          "offset": 65536,
+          "path": "firmware/waveshare-s3-amoled-206/firmware.bin",
+          "size": 1004752,
+          "sha256": "9108ef6a5f32d09aeec052f4fd07f40a44f40ae0c7d16972c9c3b230f90d8d34"
+        }
+      ]
+    },
+    {
+      "id": "waveshare-s3-amoled-18",
+      "name": "Waveshare AMOLED 1.8\"",
+      "detail": "368 \u00d7 448 rect \u00b7 SH8601 (V1) \u00b7 FT3168 \u00b7 16 MB flash",
+      "shape": "rect",
+      "width": 368,
+      "height": 448,
+      "flash_mb": 16,
+      "status": "beta",
+      "status_label": "Community beta",
+      "marking": "My board is the rectangular Waveshare ESP32-S3-Touch-AMOLED-1.8 V1.",
+      "fw_version": "0.2.0",
+      "parts": [
+        {
+          "offset": 0,
+          "path": "firmware/waveshare-s3-amoled-18/bootloader.bin",
+          "size": 20096,
+          "sha256": "57be7946f0ada18ae40cb1fa1e6794ac903bd97ccc0de06e0291fd2a93431e84"
+        },
+        {
+          "offset": 32768,
+          "path": "firmware/waveshare-s3-amoled-18/partitions.bin",
+          "size": 3072,
+          "sha256": "726ebf9fba22fde9ca53f799d6c6eb7bcaca6f6569d3c700d0e406d051fd0f80"
+        },
+        {
+          "offset": 57344,
+          "path": "firmware/waveshare-s3-amoled-18/boot_app0.bin",
+          "size": 8192,
+          "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
+        },
+        {
+          "offset": 65536,
+          "path": "firmware/waveshare-s3-amoled-18/firmware.bin",
+          "size": 1004768,
+          "sha256": "9d464ff1434a286fe69ef827a05d613f3986f5dab0506ef2e44cc114ec735d17"
+        }
+      ]
+    },
+    {
+      "id": "waveshare-s3-amoled-175c",
+      "name": "Waveshare AMOLED 1.75C",
+      "detail": "466 \u00d7 466 round \u00b7 CO5300 \u00b7 CST9217 \u00b7 32 MB flash",
+      "shape": "round",
+      "width": 466,
+      "height": 466,
+      "flash_mb": 32,
+      "status": "beta",
+      "status_label": "Community beta",
+      "marking": "My board is the round Waveshare ESP32-S3-Touch-AMOLED-1.75C.",
+      "fw_version": "0.2.0",
+      "parts": [
+        {
+          "offset": 0,
+          "path": "firmware/waveshare-s3-amoled-175c/bootloader.bin",
+          "size": 20096,
+          "sha256": "d852bf05de2c77f71cd624ef256a13e055e74e2294ed9bda3082f4af9cafcb9c"
+        },
+        {
+          "offset": 32768,
+          "path": "firmware/waveshare-s3-amoled-175c/partitions.bin",
+          "size": 3072,
+          "sha256": "726ebf9fba22fde9ca53f799d6c6eb7bcaca6f6569d3c700d0e406d051fd0f80"
+        },
+        {
+          "offset": 57344,
+          "path": "firmware/waveshare-s3-amoled-175c/boot_app0.bin",
+          "size": 8192,
+          "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
+        },
+        {
+          "offset": 65536,
+          "path": "firmware/waveshare-s3-amoled-175c/firmware.bin",
+          "size": 1008320,
+          "sha256": "d0a2e29de4ca98e027f20dc0dd1171d18e95e0db9b638e190c74784d8d9aaf28"
+        }
+      ]
+    }
+  ]
+}
