@@ -31,7 +31,8 @@ class CharmAudioCoach {
   static constexpr size_t kStreamCap = 192 * 1024; // 192 KB PSRAM = 24 sec streamed ADPCM
 
   // Must be called on Core 1 AFTER Wire.begin() and AXP2101 rails are enabled.
-  bool begin() {
+  bool begin(uint8_t initialVolumePct = AUDIO_VOLUME_DEFAULT,
+             CharmAudioMode initialMode = AUDIO_MODE_VOICE) {
     pinMode(AUDIO_PA_PIN, OUTPUT);
     digitalWrite(AUDIO_PA_PIN, LOW);
 
@@ -42,8 +43,8 @@ class CharmAudioCoach {
       return false;
     }
 
-    es8311_handle_t es = es8311_create(0, ES8311_ADDRRES_0);
-    if (!es) {
+    es_ = es8311_create(0, ES8311_ADDRRES_0);
+    if (!es_) {
       ok_ = false;
       return false;
     }
@@ -54,13 +55,17 @@ class CharmAudioCoach {
         .mclk_frequency = AUDIO_SAMPLE_RATE * 256,
         .sample_frequency = AUDIO_SAMPLE_RATE,
     };
-    if (es8311_init(es, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK) {
+    if (es8311_init(es_, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK) {
       ok_ = false;
       return false;
     }
-    es8311_sample_frequency_config(es, clk.mclk_frequency, clk.sample_frequency);
-    es8311_microphone_config(es, false);
-    es8311_voice_volume_set(es, AUDIO_VOLUME_DEFAULT, nullptr);
+    es8311_sample_frequency_config(es_, clk.mclk_frequency, clk.sample_frequency);
+    es8311_microphone_config(es_, false);
+
+    volumePct_ = constrain((int)initialVolumePct, 0, 100);
+    mode_ = initialMode;
+    uint8_t hwVol = (mode_ == AUDIO_MODE_MUTE || volumePct_ == 0) ? 0 : volumePct_;
+    es8311_voice_volume_set(es_, hwVol, nullptr);
 
     streamBuf_ = (uint8_t*)ps_malloc(kStreamCap);
     queue_ = xQueueCreate(96, sizeof(AudioJob));
@@ -74,9 +79,25 @@ class CharmAudioCoach {
     return true;
   }
 
+  // Must be called strictly from Core 1 (same core as Wire/Touch/IMU/PMU) for I2C0 safety.
+  void applyAudioSettings(uint8_t volumePct, CharmAudioMode mode) {
+    volumePct_ = constrain((int)volumePct, 0, 100);
+    mode_ = mode;
+    if (!ok_) return;
+    uint8_t hwVol = (mode_ == AUDIO_MODE_MUTE || volumePct_ == 0) ? 0 : volumePct_;
+    if (es_) {
+      es8311_voice_volume_set(es_, hwVol, nullptr);
+    }
+    if (hwVol == 0) {
+      stopSpeaking();
+    }
+  }
+
   bool isOk() const { return ok_; }
   bool isSpeaking() const { return speaking_; }
   uint8_t currentLevel() const { return level_; }
+  uint8_t volumePct() const { return volumePct_; }
+  CharmAudioMode audioMode() const { return mode_; }
 
   void stopSpeaking() {
     if (!ok_) return;
@@ -85,39 +106,47 @@ class CharmAudioCoach {
   }
 
   void playTone(uint16_t freqHz, uint16_t durationMs) {
-    if (!ok_) return;
+    if (!ok_ || mode_ == AUDIO_MODE_MUTE || volumePct_ == 0) return;
     AudioJob j{AUDIO_TONE, freqHz, durationMs};
     xQueueSend(queue_, &j, 0);
   }
 
   void playStartupChimeAndGreeting() {
-    if (!ok_) return;
+    if (!ok_ || mode_ == AUDIO_MODE_MUTE || volumePct_ == 0) return;
     stopSpeaking();
     playTone(587, 70);  // D5
     playTone(880, 95);  // A5
-    enqueueSilence(50);
-    enqueueClip(V_READY);
+    if (mode_ == AUDIO_MODE_VOICE) {
+      enqueueSilence(50);
+      enqueueClip(V_READY);
+    }
   }
 
   void playHoldTick(uint8_t step) {
+    if (!ok_ || mode_ == AUDIO_MODE_MUTE || volumePct_ == 0) return;
     static const uint16_t freqs[4] = {523, 659, 784, 1046};
     playTone(freqs[min<uint8_t>(step, 3)], step == 3 ? 130 : 45);
   }
 
   void speakActionClip(VoiceClipId id) {
-    if (!ok_) return;
+    if (!ok_ || mode_ == AUDIO_MODE_MUTE || volumePct_ == 0) return;
     stopSpeaking();
     playTone(784, 65);
-    enqueueSilence(30);
-    enqueueClip(id);
+    if (mode_ == AUDIO_MODE_VOICE) {
+      enqueueSilence(30);
+      enqueueClip(id);
+    }
   }
 
   void speakRunReport(const CharmRunData& r) {
-    if (!ok_) return;
+    if (!ok_ || mode_ == AUDIO_MODE_MUTE || volumePct_ == 0) return;
     stopSpeaking();
     // Crisp ski-lift ready double-chime
     playTone(659, 60);
     playTone(988, 85);
+    if (mode_ == AUDIO_MODE_CHIME) {
+      return;
+    }
     enqueueSilence(55);
 
     // "Run 4."
@@ -174,6 +203,7 @@ class CharmAudioCoach {
   // flags bit 0 = start new clip, bit 1 = end & play immediately
   void receiveStreamPacket(const uint8_t* data, size_t len) {
     if (!ok_ || !streamBuf_ || len < 2 || data[0] != 0xAD) return;
+    if (mode_ == AUDIO_MODE_MUTE || volumePct_ == 0) return;
     uint8_t flags = data[1];
     if (flags & 0x01) {
       streamWriteLen_ = 0;
@@ -370,6 +400,7 @@ class CharmAudioCoach {
   }
 
   I2SClass i2s_;
+  es8311_handle_t es_ = nullptr;
   QueueHandle_t queue_ = nullptr;
   TaskHandle_t task_ = nullptr;
   uint8_t* streamBuf_ = nullptr;
@@ -377,6 +408,8 @@ class CharmAudioCoach {
   volatile uint32_t cancelToken_ = 0;
   volatile bool speaking_ = false;
   volatile uint8_t level_ = 0;
+  uint8_t volumePct_ = AUDIO_VOLUME_DEFAULT;
+  CharmAudioMode mode_ = AUDIO_MODE_VOICE;
   bool ampOn_ = false;
   bool ok_ = false;
 };

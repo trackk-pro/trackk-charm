@@ -15,12 +15,14 @@ enum TouchGestureKind : uint8_t {
   GESTURE_SWIPE_RIGHT = 3,
   GESTURE_HOLD_TICK = 4,
   GESTURE_HOLD_COMPLETE = 5,
+  GESTURE_SCROLL_Y = 6,
 };
 
 struct TouchEvent {
   TouchGestureKind kind = GESTURE_NONE;
   int16_t x = 0;
   int16_t y = 0;
+  int16_t deltaY = 0;
   uint32_t holdMs = 0;
 };
 
@@ -88,8 +90,11 @@ class CharmTouchImu {
   int16_t touchY() const { return curY_; }
   uint32_t currentHoldMs() const { return down_ ? (millis() - downAtMs_) : 0; }
 
-  // Poll capacitive touch on Core 1 (~25 ms interval)
-  TouchEvent pollTouch() {
+  // Poll capacitive touch on Core 1 (~25 ms interval).
+  // Maps coordinates 180 deg when flipped180 is active.
+  bool hasScrolled() const { return scrolled_; }
+
+  TouchEvent pollTouch(bool flipped180 = false, bool allowScrollY = false) {
     TouchEvent ev;
     if (!touchOk_ || !wire_) return ev;
     uint32_t now = millis();
@@ -125,20 +130,37 @@ class CharmTouchImu {
     }
 #endif
 
+    if (pressed && flipped180) {
+      x = (LCD_WIDTH - 1) - x;
+      y = (LCD_HEIGHT - 1) - y;
+    }
+
     if (pressed) {
       if (!down_) {
         down_ = true;
         holdCompleted_ = false;
+        scrolled_ = false;
         startX_ = curX_ = x;
         startY_ = curY_ = y;
+        scrollAnchorY_ = y;
         downAtMs_ = now;
       } else {
         curX_ = x;
         curY_ = y;
         int16_t dx = curX_ - startX_;
         int16_t dy = curY_ - startY_;
+        int16_t stepY = curY_ - scrollAnchorY_;
         uint32_t held = now - downAtMs_;
-        if (!holdCompleted_ && abs(dx) < 36 && abs(dy) < 36) {
+
+        if (allowScrollY && !holdCompleted_ && abs(stepY) >= 32 && abs(dy) > abs(dx) * 1.2f) {
+          scrolled_ = true;
+          ev.kind = GESTURE_SCROLL_Y;
+          ev.x = startX_;
+          ev.y = startY_;
+          ev.deltaY = stepY;
+          ev.holdMs = held;
+          scrollAnchorY_ = curY_;
+        } else if (!holdCompleted_ && !scrolled_ && abs(dx) < 36 && abs(dy) < 36) {
           if (held >= 2000) {
             holdCompleted_ = true;
             ev.kind = GESTURE_HOLD_COMPLETE;
@@ -155,7 +177,7 @@ class CharmTouchImu {
       }
     } else if (down_) {
       down_ = false;
-      if (!holdCompleted_) {
+      if (!holdCompleted_ && !scrolled_) {
         int16_t dx = curX_ - startX_;
         int16_t dy = curY_ - startY_;
         uint32_t held = now - downAtMs_;
@@ -197,10 +219,13 @@ class CharmTouchImu {
     return 0;
   }
 
-  // Polls QMI8658 accel; outputs smoothed ax/ay/az and detects lift-to-wake + shake-to-speak
-  void pollImu(float& axOut, float& ayOut, float& azOut, bool& liftTriggered, bool& shakeTriggered) {
+  // Polls QMI8658 accel; outputs smoothed ax/ay/az, lift-to-wake, shake-to-speak,
+  // and Paul O'Brien-inspired 180-deg zipper-charm inversion (locked while touching).
+  void pollImu(float& axOut, float& ayOut, float& azOut,
+               bool& liftTriggered, bool& shakeTriggered, bool& invertedOut) {
     liftTriggered = false;
     shakeTriggered = false;
+    invertedOut = inverted_;
     if (!imuOk_) return;
     uint32_t now = millis();
     if (now - lastImuPollMs_ < 40) return;
@@ -217,7 +242,7 @@ class CharmTouchImu {
     ayOut = ay_;
     azOut = az_;
 
-    // Paul O'Brien-inspired lift-to-wake: flat/down -> upright facing rider
+    // Lift-to-wake: flat/down -> upright facing rider
     float mag = sqrtf(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z);
     bool upright = (acc.z > 0.55f && fabsf(acc.x) < 0.65f);
     if (upright && !wasUpright_ && (now - lastLiftMs_ > 2500)) {
@@ -225,6 +250,29 @@ class CharmTouchImu {
       lastLiftMs_ = now;
     }
     wasUpright_ = upright;
+
+    // Auto-180 orientation flip with hysteresis and touch-hold lock
+    if (!down_) {
+      bool wantFlip = inverted_;
+      if (!inverted_ && ay_ < -0.58f && fabsf(ax_) < 0.70f) {
+        wantFlip = true;
+      } else if (inverted_ && ay_ > 0.42f && fabsf(ax_) < 0.70f) {
+        wantFlip = false;
+      }
+      if (wantFlip != inverted_) {
+        if (flipPendingSinceMs_ == 0) {
+          flipPendingSinceMs_ = now;
+        } else if (now - flipPendingSinceMs_ >= 400) {
+          inverted_ = wantFlip;
+          flipPendingSinceMs_ = 0;
+        }
+      } else {
+        flipPendingSinceMs_ = 0;
+      }
+    } else {
+      flipPendingSinceMs_ = 0;
+    }
+    invertedOut = inverted_;
 
     // Double-shake / sharp wrist flick (> 2.35 G spike twice within 750 ms) -> speak last run
     if (mag > 2.35f && (now - lastSpikeMs_ > 180)) {
@@ -259,8 +307,10 @@ class CharmTouchImu {
 
   bool down_ = false;
   bool holdCompleted_ = false;
+  bool scrolled_ = false;
   int16_t startX_ = 0, startY_ = 0;
   int16_t curX_ = 0, curY_ = 0;
+  int16_t scrollAnchorY_ = 0;
   uint32_t downAtMs_ = 0;
 
   bool bootDown_ = false;
@@ -269,6 +319,8 @@ class CharmTouchImu {
 
   float ax_ = 0.0f, ay_ = 0.0f, az_ = 1.0f;
   bool wasUpright_ = true;
+  bool inverted_ = false;
+  uint32_t flipPendingSinceMs_ = 0;
   uint32_t lastLiftMs_ = 0;
   uint32_t lastSpikeMs_ = 0;
   uint32_t lastShakeMs_ = 0;

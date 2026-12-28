@@ -3,17 +3,20 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>8791 · The Charm Studio (Hardware-Agnostic Preview)</title>
+  <title>8791 · The Charm v0.3 Preview · 2026-12-28 07:10</title>
   <style>
     :root {
-      --bg: #070b14;
+      --bg: #060a12;
       --panel: #101622;
+      --panel-hi: #192335;
       --border: #25334a;
       --text: #f8fafc;
       --muted: #94a3b8;
       --emerald: #10d694;
       --toe: #38bdf8;
       --heel: #fb923c;
+      --switch: #a78bfa;
+      --amber: #fbbf24;
       --red: #f43f5e;
     }
     * { box-sizing: border-box; }
@@ -23,20 +26,21 @@
       background: radial-gradient(circle at top left, #101c30, var(--bg) 55%);
       color: var(--text);
       min-height: 100vh;
-      padding: 24px;
+      padding: 20px 24px 36px;
     }
     header {
-      max-width: 1120px;
-      margin: 0 auto 20px;
+      max-width: 1240px;
+      margin: 0 auto 18px;
       display: flex;
       justify-content: space-between;
-      align-items: baseline;
+      align-items: center;
       flex-wrap: wrap;
       gap: 12px;
       border-bottom: 1px solid var(--border);
-      padding-bottom: 14px;
+      padding-bottom: 12px;
     }
-    header h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+    header h1 { margin: 0; font-size: 21px; letter-spacing: -0.02em; }
+    .hdr-right { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
     .badge {
       font-size: 13px;
       padding: 5px 12px;
@@ -46,77 +50,139 @@
       color: var(--emerald);
       font-weight: 600;
     }
+    .badge.warn { background: #2c1e0c; border-color: var(--amber); color: var(--amber); }
+
+    .strip-wrap {
+      max-width: 1240px;
+      margin: 0 auto 22px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px 16px;
+    }
+    .strip-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .strip-head h2 {
+      margin: 0;
+      font-size: 13px;
+      color: var(--emerald);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .strip-hint { color: var(--muted); font-size: 12px; }
+    .mini-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .mini-tile {
+      background: #05080f;
+      border: 2px solid var(--border);
+      border-radius: 16px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    .mini-tile:hover { border-color: var(--toe); transform: translateY(-1px); }
+    .mini-tile.active { border-color: var(--emerald); box-shadow: 0 0 0 1px rgba(16, 214, 148, 0.35); }
+    .mini-tile canvas {
+      width: 100%;
+      max-width: 210px;
+      height: auto;
+      border-radius: 20px;
+      background: #000;
+      display: block;
+    }
+    .mini-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text);
+      text-align: center;
+    }
+    .mini-sub {
+      font-size: 11px;
+      color: var(--muted);
+      text-align: center;
+    }
+
     main {
-      max-width: 1120px;
+      max-width: 1240px;
       margin: 0 auto;
       display: grid;
-      grid-template-columns: 450px 1fr;
-      gap: 28px;
+      grid-template-columns: 452px 1fr;
+      gap: 24px;
       align-items: start;
     }
+    .bezel-col { display: flex; flex-direction: column; align-items: center; gap: 12px; }
     .bezel {
       background: #020408;
       padding: 18px;
       border-radius: 56px;
       border: 4px solid #2b3446;
-      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.7), inset 0 0 0 2px #0f172a;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72), inset 0 0 0 2px #0f172a;
       width: 446px;
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: border-radius 0.25s ease, width 0.25s ease;
+      transition: border-radius 0.25s ease, width 0.25s ease, transform 0.3s ease;
+      position: relative;
     }
-    .bezel.round {
-      border-radius: 999px;
-      width: 446px;
-      height: 446px;
-      padding: 18px;
-    }
-    .bezel.compact {
-      width: 404px;
-      border-radius: 48px;
-    }
-    canvas {
+    .bezel.round { border-radius: 999px; width: 446px; height: 446px; padding: 18px; }
+    .bezel.compact { width: 404px; border-radius: 48px; }
+    .bezel.flipped { transform: rotate(180deg); }
+    canvas#screen {
       display: block;
       width: 410px;
       height: 502px;
       border-radius: 40px;
       background: #000;
       cursor: pointer;
-      transition: border-radius 0.25s ease, width 0.25s ease, height 0.25s ease;
+      transition: border-radius 0.25s ease, width 0.25s ease, height 0.25s ease, filter 0.2s ease;
+      user-select: none;
     }
-    .bezel.round canvas {
-      width: 402px;
-      height: 402px;
-      border-radius: 999px;
+    .bezel.round canvas#screen { width: 402px; height: 402px; border-radius: 999px; }
+    .bezel.compact canvas#screen { width: 368px; height: 448px; border-radius: 34px; }
+    .bezel.dim canvas#screen { filter: brightness(0.55); }
+    .interact-hint {
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+      max-width: 420px;
+      line-height: 1.45;
     }
-    .bezel.compact canvas {
-      width: 368px;
-      height: 448px;
-      border-radius: 34px;
-    }
-    .controls { display: flex; flex-direction: column; gap: 16px; }
+
+    .controls { display: flex; flex-direction: column; gap: 14px; }
     .card {
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 18px;
+      border-radius: 16px;
+      padding: 16px;
     }
     .card h2 {
-      margin: 0 0 12px;
-      font-size: 14px;
+      margin: 0 0 10px;
+      font-size: 13px;
       color: var(--emerald);
       text-transform: uppercase;
       letter-spacing: 0.06em;
     }
-    .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
     button {
-      background: #1a2436;
+      background: var(--panel-hi);
       color: var(--text);
       border: 1px solid #334663;
-      border-radius: 12px;
-      padding: 10px 14px;
-      font-size: 14px;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 13px;
       font-weight: 600;
       cursor: pointer;
     }
@@ -124,141 +190,265 @@
     button.active { background: #102a42; border-color: var(--toe); color: #e0f2fe; }
     button.primary { background: #0a3c2d; border-color: var(--emerald); color: #d1fae5; }
     button.accent { background: #102a42; border-color: var(--toe); color: #e0f2fe; }
+    button.amber { background: #332208; border-color: var(--amber); color: #fef3c7; }
     pre {
       margin: 0;
       background: #060a12;
       border: 1px solid #1d293d;
-      border-radius: 12px;
-      padding: 12px;
+      border-radius: 10px;
+      padding: 10px;
       font-size: 12px;
       color: #cbd5e1;
-      max-height: 200px;
+      max-height: 170px;
       overflow: auto;
       white-space: pre-wrap;
     }
-    .meta { color: var(--muted); font-size: 13px; line-height: 1.5; }
-    @media (max-width: 900px) {
+    .meta { color: var(--muted); font-size: 12.5px; line-height: 1.5; margin: 10px 0 0; }
+    @media (max-width: 980px) {
+      .mini-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       main { grid-template-columns: 1fr; }
-      .bezel { margin: 0 auto; }
     }
   </style>
 </head>
 <body>
   <header>
-    <h1>8791 · The Charm Studio · v0.2.0</h1>
-    <span class="badge" id="usbStatus">Device: Checking USB &amp; BLE…</span>
-  </header>
-  <main>
-    <div class="bezel" id="bezel">
-      <canvas id="screen" width="410" height="502"></canvas>
+    <h1>8791 · The Charm v0.3 Preview · 2026-12-28 07:10</h1>
+    <div class="hdr-right">
+      <span class="badge" id="buildBadge">v0.3.0 Interactive Mockup + Live Studio</span>
+      <span class="badge warn" id="usbStatus">Device: Checking USB &amp; BLE...</span>
     </div>
+  </header>
+
+  <section class="strip-wrap">
+    <div class="strip-head">
+      <h2>All 4 v0.3 Screens Side by Side</h2>
+      <span class="strip-hint">Click any pane to focus it below. Every control on the big bezel is interactive.</span>
+    </div>
+    <div class="mini-grid">
+      <div class="mini-tile active" id="miniWrap0" onclick="setPage(0)">
+        <canvas id="mini0" width="410" height="502"></canvas>
+        <div class="mini-label">Pane 1 · Speed + Toe/Heel Edge</div>
+        <div class="mini-sub">50/50 split with Avg Speed &amp; Peak line</div>
+      </div>
+      <div class="mini-tile" id="miniWrap1" onclick="setPage(1)">
+        <canvas id="mini1" width="410" height="502"></canvas>
+        <div class="mini-label">Pane 2 · Turn Shape (64 pt)</div>
+        <div class="mini-sub">Corridor-detrended GPS+IMU zigzags</div>
+      </div>
+      <div class="mini-tile" id="miniWrap2" onclick="setPage(2)">
+        <canvas id="mini2" width="410" height="502"></canvas>
+        <div class="mini-label">Pane 3 · How to Move</div>
+        <div class="mini-sub">Duration-width bars + scrollable Coach Cue</div>
+      </div>
+      <div class="mini-tile" id="miniWrap3" onclick="setPage(3)">
+        <canvas id="mini3" width="410" height="502"></canvas>
+        <div class="mini-label">Pane 4 · Glove Control</div>
+        <div class="mini-sub">2.0s Hold Ring + Volume/Mode + Sun/Dim</div>
+      </div>
+    </div>
+  </section>
+
+  <main>
+    <div class="bezel-col">
+      <div class="bezel" id="bezel">
+        <canvas id="screen" width="410" height="502"></canvas>
+      </div>
+      <div class="interact-hint">
+        <strong>Try clicking on the bezel:</strong> Pane 1 top trail pill cycles saved runs (1/4). Pane 2 top pill toggles Speed Heat / Toe-Heel. Pane 3 Coach Cue card taps or scrolls through all sentences. Pane 4 taps VOL +, VOL -, Mode (VOICE/CHIME/MUTE), WAKE+FLIP, and SUN/DIM.
+      </div>
+    </div>
+
     <div class="controls">
       <div class="card">
-        <h2>Board Shape Preview</h2>
+        <h2>Run Presets (Simulated NVS 5-Run Ring Buffer)</h2>
         <div class="btn-row">
-          <button id="b206" class="active" onclick="setBoardShape('rect206')">2.06" Rect (410×502)</button>
-          <button id="b18" onclick="setBoardShape('rect18')">1.8" Rect (368×448)</button>
-          <button id="b175c" onclick="setBoardShape('round175c')">1.75C Round (466×466)</button>
+          <button id="p_catedral" class="primary" onclick="selectPreset('catedral')">R5 Catedral 2000 (5-pod)</button>
+          <button id="p_tremblant" class="accent" onclick="selectPreset('tremblant')">R4 Flying Mile (4-switch)</button>
+          <button id="p_whistler" class="accent" onclick="selectPreset('whistler')">R3 Peak to Creek (Heel light)</button>
+          <button id="p_gpsonly" class="amber" onclick="selectPreset('gpsonly')">R2 Phone-Only GPS (No Pods)</button>
+        </div>
+        <div class="btn-row" style="margin-top:8px;">
+          <button id="btnCompareGps" onclick="toggleRawGpsCompare()">Pane 2 Compare: v0.3 GPS+IMU Fused</button>
+          <button onclick="cycleRun()">Cycle Run (Trail Pill)</button>
+          <button onclick="sendUsb({t:'say'})">Speak on Hardware</button>
+          <button onclick="sendUsb({t:'mute'})">Stop Audio</button>
         </div>
       </div>
 
       <div class="card">
-        <h2>Screens (Mirrored Live to Hardware)</h2>
+        <h2>Board Shape &amp; Wearable Extras (Paul O'Brien Patterns)</h2>
         <div class="btn-row">
-          <button onclick="setPage(0)">1 · Top Speed &amp; Voice</button>
-          <button onclick="setPage(1)">2 · Turn Shape</button>
-          <button onclick="setPage(2)">3 · How to Move</button>
-          <button onclick="setPage(3)">4 · Glove Control</button>
+          <button id="b206" class="active" onclick="setBoardShape('rect206')">2.06" Rect (410x502)</button>
+          <button id="b18" onclick="setBoardShape('rect18')">1.8" Rect (368x448)</button>
+          <button id="b175c" onclick="setBoardShape('round175c')">1.75C Round (466x466)</button>
         </div>
-      </div>
-
-      <div class="card">
-        <h2>Push Sample Run &amp; Speak on Hardware Speaker</h2>
-        <div class="btn-row">
-          <button class="primary" onclick="pushPreset('catedral')">Cerro Catedral · 2000 (48.5 km/h)</button>
-          <button class="accent" onclick="pushPreset('tremblant')">Mont-Tremblant · Flying Mile (68.4 km/h)</button>
-          <button class="accent" onclick="pushPreset('whistler')">Whistler · Peak to Creek (54.2 km/h)</button>
-          <button class="accent" onclick="pushPreset('mach')">Mach Chicken Demo (81.2 km/h)</button>
-          <button onclick="sendUsb({t:'say'})">Speak Now</button>
-          <button onclick="sendUsb({t:'mute'})">Mute</button>
+        <div class="btn-row" style="margin-top:8px;">
+          <button id="btnFlip" onclick="toggleZipperFlip()">Zipper 180 Flip: Upright</button>
+          <button id="btnDim" onclick="toggleDim()">Brightness: SUN 100%</button>
+          <button id="btnWake" class="active" onclick="toggleWakeFlip()">Wake + Auto-Flip: ON</button>
+          <button onclick="stepVolume(1)">VOL +</button>
+          <button onclick="stepVolume(-1)">VOL -</button>
+          <button onclick="cycleAudioMode()">Audio Mode: VOICE</button>
         </div>
       </div>
 
       <div class="card">
         <h2>Simulate Phone Ride State</h2>
         <div class="btn-row">
-          <button onclick="sendUsb({t:'rec',st:'recording',sec:862,runs:4,canEnd:1})">Recording Live</button>
-          <button onclick="sendUsb({t:'rec',st:'lift',sec:915,runs:4,canEnd:0})">On Chairlift</button>
-          <button onclick="sendUsb({t:'rec',st:'paused',sec:915,runs:4,canEnd:0})">Paused</button>
-          <button onclick="sendUsb({t:'rec',st:'idle',sec:0,runs:4,canEnd:0})">Idle</button>
+          <button onclick="setRecState('recording')">Recording Live</button>
+          <button onclick="setRecState('lift')">On Chairlift</button>
+          <button onclick="setRecState('paused')">Paused</button>
+          <button onclick="setRecState('idle')">Idle</button>
           <button onclick="pingBoard()">Ping Hardware</button>
         </div>
       </div>
 
       <div class="card">
         <h2>Hardware Reply &amp; Attribution</h2>
-        <pre id="log">Waiting for hardware ping…</pre>
-        <p class="meta" style="margin-top:12px;">
-          Inspired by <strong>Paul O'Brien (@paulobrien · MoDaCo)</strong> and his Waveshare ESP32-S3 Muse Gadget builds.
-          BLE Service UUID: <code>7a4c0001-b5a3-f393-e0a9-e50e24dcca9e</code> · Advertised as <code>Trackk Charm</code>.
+        <pre id="log">Waiting for hardware ping...</pre>
+        <p class="meta">
+          Inspired by <strong>Paul O'Brien (@paulobrien / MoDaCo)</strong> and his Waveshare ESP32-S3 Muse Gadget work (auto-180 orientation flip with touch lock, NVS persistence, pocket sleep, hardware flash backup).
+          BLE Service UUID: <code>7a4c0001-b5a3-f393-e0a9-e50e24dcca9e</code>
         </p>
       </div>
     </div>
   </main>
+
   <script>
+    const RAW_CATEDRAL_V02_TRK = [
+      554,0,20, 538,17,22, 529,41,26, 519,74,31, 508,114,39, 491,152,40,
+      484,187,35, 467,225,39, 465,266,39, 447,302,36, 445,343,37, 436,381,36,
+      440,420,36, 439,463,40, 447,508,45, 434,545,38, 445,575,36, 470,599,33,
+      492,635,35, 513,669,38, 530,714,46, 519,756,41, 527,787,39, 538,842,48,
+      530,886,46, 561,915,36, 568,960,44, 554,1000,42
+    ];
+
+    function buildFusedTrack(rawTrk, kinds, durs, loads) {
+      const gps = [];
+      for (let i = 0; i + 2 < rawTrk.length; i += 3) {
+        gps.push({ x: rawTrk[i], y: rawTrk[i + 1], s: rawTrk[i + 2] });
+      }
+      const sampleGps = (u) => {
+        const pos = Math.max(0, Math.min(1, u)) * (gps.length - 1);
+        const lo = Math.floor(pos);
+        const hi = Math.min(gps.length - 1, lo + 1);
+        const f = pos - lo;
+        return {
+          x: gps[lo].x + (gps[hi].x - gps[lo].x) * f,
+          y: gps[lo].y + (gps[hi].y - gps[lo].y) * f,
+          s: gps[lo].s + (gps[hi].s - gps[lo].s) * f,
+        };
+      };
+      const totalDur = durs.reduce((a, b) => a + b, 0) || 1;
+      const out = [];
+      const N = 60;
+      for (let i = 0; i < N; i++) {
+        const u = i / (N - 1);
+        const base = sampleGps(u);
+        const target = u * totalDur;
+        let acc = 0;
+        let ti = 0;
+        for (let k = 0; k < durs.length; k++) {
+          if (acc + durs[k] >= target || k === durs.length - 1) {
+            ti = k;
+            break;
+          }
+          acc += durs[k];
+        }
+        const phase = Math.max(0, Math.min(1, (target - acc) / Math.max(1, durs[ti])));
+        const kind = kinds[ti] || 'T';
+        const sign = (kind === 'T' || kind === 't' || kind === 'L') ? 1 : -1;
+        const gNorm = Math.min(1.25, Math.max(0.55, (loads[ti] || 16) / 20));
+        const macroOffset = (base.x - 500) * 0.55;
+        const swing = Math.sin(phase * Math.PI) * sign * 245 * gNorm;
+        const x = Math.round(Math.max(110, Math.min(890, 500 + macroOffset + swing)));
+        const y = Math.round(Math.max(15, Math.min(985, 20 + u * 960)));
+        out.push(x, y, Math.round(base.s));
+      }
+      return out;
+    }
+
     const PRESETS = {
       catedral: {
         t: 'run', ord: 5, sport: 'snowboard', units: 'metric', speak: 1,
-        trail: 'Catedral 2000', diff: 'blue', spd: 48.5, turns: 22, toe: 12, heel: 10, sw: 0,
+        trail: 'Catedral 2000', diff: 'blue', spd: 48.5, avg: 37.6,
+        tem: 38.4, hem: 31.2, epk: 51.0, tsrc: 'gi',
+        turns: 22, toe: 12, heel: 10, sw: 0,
         drop: 0, dist: 366, dur: 35, g: 2.8, chat: 0.79,
-        trk: [554,0,20,538,17,22,529,41,26,519,74,31,508,114,39,491,152,40,484,187,35,467,225,39,465,266,39,447,302,36,445,343,37,436,381,36,440,420,36,439,463,40,447,508,45,434,545,38,445,575,36,470,599,33,492,635,35,513,669,38,530,714,46,519,756,41,527,787,39,538,842,48,530,886,46,561,915,36,568,960,44,554,1000,42],
         kinds: 'TTHTHTHTHTHTHTHTHTHTHT',
-        loads: [13,22,18,18,21,20,16,16,20,16,24,15,20,18,24,18,28,22,27,24,27,16]
+        loads: [13,22,18,18,21,20,16,16,20,16,24,15,20,18,24,18,28,22,27,24,27,16],
+        durs:  [14,18,15,17,22,16,13,15,19,14,24,14,18,16,23,15,27,19,25,20,24,13],
+        cue: 'Run 5 on Catedral 2000: 35s, avg 37.6 km/h, top 48.5 km/h. Toe median 38 deg vs Heel 31 deg (peak 51 deg), chatter 0.79G firm snow. Heel turns ran narrower and lighter than toe. Sink hips earlier and stack pressure over the heel edge through the fall line.'
       },
       tremblant: {
         t: 'run', ord: 4, sport: 'snowboard', units: 'metric', speak: 1,
-        trail: 'Flying Mile', diff: 'blue', spd: 68.4, turns: 32, toe: 16, heel: 16, sw: 4,
+        trail: 'Flying Mile', diff: 'blue', spd: 68.4, avg: 46.6,
+        tem: 41.5, hem: 39.8, epk: 56.0, tsrc: 'gi',
+        turns: 28, toe: 14, heel: 14, sw: 2,
         drop: 312, dist: 1840, dur: 142, g: 2.1, chat: 0.18,
-        trk: [520,30,22,420,75,31,610,120,39,360,170,46,660,220,52,330,270,56,690,320,61,310,375,65,710,430,68,330,485,68,680,535,64,360,585,60,650,635,58,380,685,55,630,735,52,410,780,48,600,825,45,440,865,41,570,900,36,480,930,30,530,955,24,505,975,18,500,988,12,500,995,6],
         kinds: 'THTHTHTHTHTHTHTHTHTHthTHTHTH',
-        loads: [11,12,14,13,16,15,18,17,20,19,21,20,19,18,18,17,17,16,16,15,13,12,16,15,15,14,12,10]
+        loads: [11,12,14,13,16,15,18,17,20,19,21,20,19,18,18,17,17,16,16,15,13,12,16,15,15,14,12,10],
+        durs:  [26,28,31,29,34,32,38,36,41,39,44,40,35,34,32,31,29,28,26,24,20,19,31,30,27,25,22,18],
+        cue: 'Run 4 on Flying Mile: 2m 22s, 312 m vert, avg 46.6 km/h, top 68.4 km/h. Toe median 42 deg vs Heel 40 deg (peak 56 deg) on smooth 0.18G snow. Mach Chicken pace with 95% bilateral symmetry. Hold front-knee flexion longer on the mid-pitch switch pair.'
       },
       whistler: {
         t: 'run', ord: 3, sport: 'snowboard', units: 'metric', speak: 1,
-        trail: 'Peak to Creek', diff: 'green', spd: 54.2, turns: 26, toe: 13, heel: 13, sw: 0,
+        trail: 'Peak to Creek', diff: 'green', spd: 54.2, avg: 41.8,
+        tem: 39.2, hem: 27.6, epk: 49.0, tsrc: 'gi',
+        turns: 26, toe: 13, heel: 13, sw: 0,
         drop: 420, dist: 2140, dur: 168, g: 1.9, chat: 0.22,
-        trk: [480,35,20,390,90,30,590,150,37,370,220,44,610,295,48,360,375,51,630,455,54,390,540,49,600,625,44,410,710,40,560,795,35,450,875,28,510,945,18,500,985,8],
         kinds: 'THTHTHTHTHTHTHTHTHTHTHTHTH',
-        loads: [17,11,18,12,19,12,18,13,19,11,17,12,18,11,17,12,16,11,17,11,15,10,16,11,15,10]
+        loads: [17,11,18,12,19,12,18,13,19,11,17,12,18,11,17,12,16,11,17,11,15,10,16,11,15,10],
+        durs:  [34,21,36,22,38,23,35,24,37,20,33,22,35,21,34,22,31,20,33,19,29,18,30,20,27,18],
+        cue: 'Run 3 on Peak to Creek: 2m 48s, 420 m vert, avg 41.8 km/h. Toe median 39 deg vs Heel 28 deg (peak 49 deg). Heel carves are ending 35% shorter than toe carves. Lead with the front knee and stay patient on the highback past the fall line.'
       },
-      mach: {
-        t: 'run', ord: 6, sport: 'snowboard', units: 'metric', speak: 1,
-        trail: 'Fall Line Demo', diff: 'black', spd: 81.2, turns: 22, toe: 11, heel: 11, sw: 2,
-        drop: 388, dist: 1490, dur: 96, g: 2.4, chat: 0.16,
-        trk: [500,25,35,390,110,54,640,200,66,340,300,74,670,410,81,350,520,79,640,630,72,390,740,63,590,840,50,460,920,34,510,985,12],
-        kinds: 'THTHTHTHTHthTHTHTHTHTH',
-        loads: [18,17,21,20,23,22,24,23,22,21,17,16,22,21,21,20,19,18,17,16,14,13]
+      gpsonly: {
+        t: 'run', ord: 2, sport: 'snowboard', units: 'metric', speak: 1,
+        trail: 'Nansen Haut', diff: 'green', spd: 44.1, avg: 31.4,
+        tem: 0, hem: 0, epk: 0, tsrc: 'g',
+        turns: 0, toe: 0, heel: 0, sw: 0,
+        drop: 245, dist: 1620, dur: 186, g: 0, chat: 0,
+        kinds: '',
+        loads: [],
+        durs: [],
+        trk: [510,20,18, 460,85,26, 540,150,32, 430,220,37, 565,295,41, 415,375,44, 580,455,42, 435,540,39, 550,625,36, 450,710,33, 530,795,29, 480,880,22, 505,965,12],
+        cue: 'Run 2 on Nansen Haut: 3m 06s, 245 m vert, 1.6 km, avg 31.4 km/h, top 44.1 km/h. Recorded phone-only without board IMU pods, so edge angle and per-turn load are withheld honestly. Clip on a board pod next lap to unlock Toe/Heel angles.'
       }
     };
 
+    PRESETS.catedral.trk = buildFusedTrack(RAW_CATEDRAL_V02_TRK, PRESETS.catedral.kinds, PRESETS.catedral.durs, PRESETS.catedral.loads);
+    PRESETS.tremblant.trk = buildFusedTrack(
+      [510,20,22, 495,120,38, 520,250,52, 485,390,65, 515,520,68, 490,660,57, 510,800,45, 500,960,14],
+      PRESETS.tremblant.kinds, PRESETS.tremblant.durs, PRESETS.tremblant.loads
+    );
+    PRESETS.whistler.trk = buildFusedTrack(
+      [480,20,20, 470,180,36, 510,360,48, 525,540,54, 495,730,40, 505,960,12],
+      PRESETS.whistler.kinds, PRESETS.whistler.durs, PRESETS.whistler.loads
+    );
+
+    const PRESET_ORDER = ['catedral', 'tremblant', 'whistler', 'gpsonly'];
+    const VOL_STEPS = [0, 35, 55, 75, 95];
+    const AUDIO_MODES = ['VOICE', 'CHIME', 'MUTE'];
+
     let page = 0;
-    let run = PRESETS.tremblant;
+    let presetIdx = 0;
+    let run = PRESETS.catedral;
     let lens = 'speed';
-    let lastHw = { bat: 100, usb: 1, link: 0, fw: '0.2.0' };
+    let compareRawGps = false;
+    let coachScroll = 0;
+    let recState = 'idle';
+    let volStepIdx = 2; // 55..65% comfortable default
+    let volPct = 65;
+    let audioMode = 0; // 0=VOICE, 1=CHIME, 2=MUTE
+    let wakeAndFlip = true;
+    let dimMode = false;
+    let flipped180 = false;
+    let lastHw = { bat: 96, usb: 1, link: 0, fw: '0.3.0' };
     let usbConnected = false;
     let retryTimer = null;
-    const canvas = document.getElementById('screen');
-    const bezel = document.getElementById('bezel');
-    const ctx = canvas.getContext('2d');
 
-    function setBoardShape(shape) {
-      bezel.className = 'bezel' + (shape === 'round175c' ? ' round' : shape === 'rect18' ? ' compact' : '');
-      ['b206', 'b18', 'b175c'].forEach(id => document.getElementById(id).classList.remove('active'));
-      if (shape === 'rect206') document.getElementById('b206').classList.add('active');
-      if (shape === 'rect18') document.getElementById('b18').classList.add('active');
-      if (shape === 'round175c') document.getElementById('b175c').classList.add('active');
-      draw();
-    }
+    const mainCanvas = document.getElementById('screen');
+    const bezel = document.getElementById('bezel');
 
     function speedCol(kmh) {
       if (kmh >= 65) return '#f43f5e';
@@ -267,150 +457,549 @@
       return '#38bdf8';
     }
 
-    function rr(x, y, w, h, r, fill, stroke) {
+    function rr(ctx, x, y, w, h, r, fill, stroke, lw = 1.5) {
       ctx.beginPath();
       ctx.roundRect(x, y, w, h, r);
       if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
     }
 
-    function draw() {
+    function wrapLines(text, maxChars) {
+      const words = (text || '').split(/\s+/).filter(Boolean);
+      const lines = [];
+      let cur = '';
+      for (const w of words) {
+        if (!cur) { cur = w; continue; }
+        if ((cur.length + 1 + w.length) <= maxChars) cur += ' ' + w;
+        else { lines.push(cur); cur = w; }
+      }
+      if (cur) lines.push(cur);
+      return lines;
+    }
+
+    function fmtDur(sec) {
+      const m = Math.floor((sec || 0) / 60);
+      const s = Math.floor((sec || 0) % 60);
+      return m > 0 ? `${m}m${String(s).padStart(2, '0')}s` : `${s}s`;
+    }
+
+    function drawScreen(ctx, targetPage) {
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, 410, 502);
-      rr(24, 16, 132, 30, 15, '#101622', lastHw.link ? '#10d694' : '#2d3e58');
+
+      // Top Chrome
+      rr(ctx, 24, 16, 132, 30, 15, '#101622', lastHw.link ? '#10d694' : '#2d3e58');
       ctx.fillStyle = lastHw.link ? '#10d694' : '#38bdf8';
       ctx.beginPath(); ctx.arc(42, 31, 5, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#fff'; ctx.font = '700 14px system-ui';
       ctx.fillText(lastHw.link ? 'LINKED' : 'READY', 56, 36);
 
-      rr(274, 16, 112, 30, 15, '#101622', '#2d3e58');
-      rr(286, 25, 18, 12, 2, '#10d694');
-      ctx.fillStyle = '#fff';
+      // Audio mode micro badge in center chrome
+      const modeLbl = audioMode === 2 ? 'MUTE' : audioMode === 1 ? 'CHIME' : `V${volPct}`;
+      rr(ctx, 166, 16, 98, 30, 15, '#101622', audioMode === 2 ? '#f43f5e' : '#2d3e58');
+      ctx.fillStyle = audioMode === 2 ? '#f43f5e' : audioMode === 1 ? '#fbbf24' : '#94a3b8';
+      ctx.font = '700 13px system-ui'; ctx.textAlign = 'center';
+      ctx.fillText(modeLbl, 215, 36);
+      ctx.textAlign = 'left';
+
+      rr(ctx, 274, 16, 112, 30, 15, '#101622', '#2d3e58');
+      rr(ctx, 286, 25, 18, 12, 2, (lastHw.bat ?? 100) > 25 ? '#10d694' : '#f43f5e');
+      ctx.fillStyle = '#fff'; ctx.font = '700 14px system-ui';
       ctx.fillText((lastHw.usb ? '+' : '') + (lastHw.bat ?? 100) + '%', 312, 36);
 
-      if (page === 0) {
+      if (targetPage === 0) {
+        // Trail card + NVS run slot indicator
         const dc = run.diff === 'green' ? '#22c55e' : run.diff === 'black' ? '#fff' : '#3b82f6';
-        rr(24, 58, 362, 42, 14, '#101622');
-        rr(38, 70, 18, 18, 4, dc);
-        ctx.fillStyle = '#fff'; ctx.font = '700 17px system-ui';
-        ctx.fillText(`R${run.ord}  ${run.trail}`, 66, 85);
-
-        const cx = 205, cy = 224, rad = 108;
-        ctx.lineWidth = 13; ctx.lineCap = 'round';
-        ctx.strokeStyle = '#1a2436';
-        ctx.beginPath(); ctx.arc(cx, cy, rad, 145*Math.PI/180, 395*Math.PI/180); ctx.stroke();
-        ctx.strokeStyle = speedCol(run.spd);
-        const frac = Math.min(1, Math.max(0.05, run.spd / 90));
-        ctx.beginPath(); ctx.arc(cx, cy, rad, 145*Math.PI/180, (145 + frac * 250)*Math.PI/180); ctx.stroke();
-
-        ctx.fillStyle = '#94a3b8'; ctx.font = '700 13px system-ui'; ctx.textAlign = 'center';
-        ctx.fillText('TOP SPEED', cx, 158);
-        ctx.fillStyle = '#fff'; ctx.font = '800 66px system-ui';
-        ctx.fillText(run.spd.toFixed(1), cx, 228);
-        ctx.fillStyle = speedCol(run.spd); ctx.font = '800 22px system-ui';
-        ctx.fillText('KM/H', cx, 266);
+        rr(ctx, 24, 56, 362, 42, 14, '#101622', '#2d3e58');
+        rr(ctx, 38, 68, 18, 18, 4, dc);
+        ctx.fillStyle = '#fff'; ctx.font = '700 16px system-ui';
+        ctx.fillText(`R${run.ord}  ${run.trail}`, 66, 83);
+        ctx.fillStyle = '#10d694'; ctx.font = '700 13px system-ui'; ctx.textAlign = 'right';
+        ctx.fillText(`${presetIdx + 1}/${PRESET_ORDER.length} >`, 372, 82);
         ctx.textAlign = 'left';
 
+        // LEFT HALF: TOP SPEED + AVG SPEED
+        rr(ctx, 24, 108, 175, 184, 20, '#101622', speedCol(run.spd), 1.8);
+        ctx.fillStyle = '#94a3b8'; ctx.font = '700 12px system-ui';
+        ctx.fillText('TOP SPEED', 38, 130);
+
+        const spdStr = run.spd.toFixed(1);
+        const [whole, dec] = spdStr.split('.');
+        ctx.fillStyle = '#fff'; ctx.font = '800 50px system-ui';
+        ctx.fillText(whole, 38, 188);
+        const wholeW = ctx.measureText(whole).width;
+        ctx.fillStyle = speedCol(run.spd); ctx.font = '800 26px system-ui';
+        ctx.fillText('.' + dec, 38 + wholeW + 2, 186);
+
+        ctx.fillStyle = speedCol(run.spd); ctx.font = '800 14px system-ui';
+        ctx.fillText(run.units === 'imperial' ? 'MPH' : 'KM/H', 38, 212);
+
+        // Speed fill bar
+        const barX = 38, barY = 224, barW = 147;
+        rr(ctx, barX, barY, barW, 10, 5, '#192335');
+        const frac = Math.min(1, Math.max(0.08, run.spd / 90));
+        rr(ctx, barX, barY, Math.round(barW * frac), 10, 5, speedCol(run.spd));
+
+        // Average speed strip
+        ctx.strokeStyle = '#25334a'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(38, 248); ctx.lineTo(185, 248); ctx.stroke();
+        ctx.fillStyle = '#94a3b8'; ctx.font = '700 12px system-ui';
+        ctx.fillText('AVG', 38, 274);
+        ctx.fillStyle = '#10d694'; ctx.font = '800 22px system-ui';
+        ctx.fillText((run.avg || 0).toFixed(1), 76, 276);
+        ctx.fillStyle = '#64748b'; ctx.font = '700 11px system-ui';
+        ctx.fillText(run.units === 'imperial' ? 'mph' : 'km/h', 142, 275);
+
+        // RIGHT HALF: TOE & HEEL MEDIAN EDGE ANGLE + PEAK LINE (OR GPS ONLY FALLBACK)
+        const hasEdge = (run.tem || 0) > 0.5 || (run.hem || 0) > 0.5;
+        rr(ctx, 211, 108, 175, 184, 20, '#101622', hasEdge ? '#38bdf8' : '#2d3e58', 1.8);
+        if (hasEdge) {
+          ctx.fillStyle = '#94a3b8'; ctx.font = '700 12px system-ui';
+          ctx.fillText('EDGE MEDIAN', 225, 130);
+
+          const maxScale = 65;
+          const ebX = 225, ebW = 147;
+          const peakX = ebX + Math.round(Math.min(1, (run.epk || 0) / maxScale) * ebW);
+
+          // Toe row
+          ctx.fillStyle = '#38bdf8'; ctx.font = '800 13px system-ui';
+          ctx.fillText('TOE', 225, 156);
+          ctx.fillStyle = '#fff'; ctx.font = '800 24px system-ui'; ctx.textAlign = 'right';
+          ctx.fillText(Math.round(run.tem) + '°', 372, 158);
+          ctx.textAlign = 'left';
+          rr(ctx, ebX, 166, ebW, 14, 5, '#192335');
+          rr(ctx, ebX, 166, Math.max(8, Math.round(Math.min(1, run.tem / maxScale) * ebW)), 14, 5, '#38bdf8');
+
+          // Heel row
+          ctx.fillStyle = '#fb923c'; ctx.font = '800 13px system-ui';
+          ctx.fillText('HEEL', 225, 206);
+          ctx.fillStyle = '#fff'; ctx.font = '800 24px system-ui'; ctx.textAlign = 'right';
+          ctx.fillText(Math.round(run.hem) + '°', 372, 208);
+          ctx.textAlign = 'left';
+          rr(ctx, ebX, 216, ebW, 14, 5, '#192335');
+          rr(ctx, ebX, 216, Math.max(8, Math.round(Math.min(1, run.hem / maxScale) * ebW)), 14, 5, '#fb923c');
+
+          // Peak marker vertical line spanning both bars
+          if ((run.epk || 0) > 1) {
+            ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.5;
+            ctx.beginPath(); ctx.moveTo(peakX, 162); ctx.lineTo(peakX, 236); ctx.stroke();
+            ctx.fillStyle = '#fbbf24';
+            ctx.beginPath(); ctx.moveTo(peakX - 4, 159); ctx.lineTo(peakX + 4, 159); ctx.lineTo(peakX, 165); ctx.fill();
+          }
+
+          ctx.strokeStyle = '#25334a'; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(225, 248); ctx.lineTo(372, 248); ctx.stroke();
+          ctx.fillStyle = '#fbbf24'; ctx.font = '800 13px system-ui';
+          ctx.fillText('PEAK LINE', 225, 274);
+          ctx.fillStyle = '#fff'; ctx.font = '800 22px system-ui'; ctx.textAlign = 'right';
+          ctx.fillText(Math.round(run.epk) + '°', 372, 276);
+          ctx.textAlign = 'left';
+        } else {
+          ctx.fillStyle = '#38bdf8'; ctx.font = '700 12px system-ui';
+          ctx.fillText('GPS RIDE', 225, 130);
+          ctx.fillStyle = '#94a3b8'; ctx.font = '700 12px system-ui';
+          ctx.fillText('TIME', 225, 160);
+          ctx.fillStyle = '#fff'; ctx.font = '800 28px system-ui';
+          ctx.fillText(fmtDur(run.dur), 225, 192);
+          ctx.fillStyle = '#94a3b8'; ctx.font = '700 12px system-ui';
+          ctx.fillText('DIST', 225, 224);
+          ctx.fillStyle = '#10d694'; ctx.font = '800 22px system-ui';
+          ctx.fillText((run.dist / 1000).toFixed(1) + ' km', 225, 250);
+          ctx.fillStyle = '#64748b'; ctx.font = '700 11px system-ui';
+          ctx.fillText('NO BOARD PODS', 225, 278);
+        }
+
+        // Bottom 3 stat tiles
         const tiles = [
-          { lbl: 'TURNS', val: String(run.turns), col: '#38bdf8' },
-          { lbl: 'VERT M', val: String(run.drop), col: '#10d694' },
-          { lbl: 'PEAK G', val: run.g.toFixed(1) + 'G', col: '#fb923c' },
+          { lbl: 'TURNS', val: run.turns > 0 ? String(run.turns) : '--', col: '#38bdf8' },
+          { lbl: 'VERT M', val: run.drop > 0 ? String(run.drop) : '--', col: '#10d694' },
+          { lbl: 'PEAK G', val: run.g > 0 ? run.g.toFixed(1) + 'G' : '--', col: '#fb923c' },
         ];
         tiles.forEach((t, i) => {
           const x = 24 + i * 124;
-          rr(x, 304, 114, 74, 16, '#101622', '#2d3e58');
+          rr(ctx, x, 304, 114, 74, 16, '#101622', '#2d3e58');
           ctx.fillStyle = '#94a3b8'; ctx.font = '700 12px system-ui'; ctx.fillText(t.lbl, x + 12, 326);
-          ctx.fillStyle = t.col; ctx.font = '800 26px system-ui'; ctx.fillText(t.val, x + 12, 360);
+          ctx.fillStyle = t.col; ctx.font = '800 25px system-ui'; ctx.fillText(t.val, x + 12, 360);
         });
 
-        rr(24, 394, 362, 72, 24, '#1a2436', '#38bdf8');
-        ctx.fillStyle = '#10d694'; ctx.beginPath(); ctx.arc(64, 430, 18, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#000'; ctx.beginPath(); ctx.moveTo(58, 422); ctx.lineTo(58, 438); ctx.lineTo(73, 430); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.font = '800 22px system-ui'; ctx.fillText('TAP TO SPEAK', 102, 438);
-      } else if (page === 1) {
-        ctx.fillStyle = '#fff'; ctx.font = '700 17px system-ui'; ctx.fillText('TURN SHAPE', 28, 76);
-        rr(216, 54, 170, 32, 14, '#1a2436', lens === 'speed' ? '#fb923c' : '#38bdf8');
-        ctx.fillStyle = '#fff'; ctx.font = '700 13px system-ui';
-        ctx.fillText(lens === 'speed' ? 'SPEED HEAT' : 'TOE / HEEL', 252, 75);
-        rr(24, 96, 362, 310, 22, '#101622', '#2d3e58');
+        // Speak button
+        rr(ctx, 24, 392, 362, 74, 24, '#1a2436', '#38bdf8');
+        ctx.fillStyle = '#10d694'; ctx.beginPath(); ctx.arc(64, 429, 18, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#000'; ctx.beginPath(); ctx.moveTo(58, 421); ctx.lineTo(58, 437); ctx.lineTo(73, 429); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = '800 21px system-ui';
+        ctx.fillText(audioMode === 2 ? 'AUDIO MUTED' : 'TAP TO SPEAK', 102, 437);
+
+      } else if (targetPage === 1) {
+        ctx.fillStyle = '#fff'; ctx.font = '800 16px system-ui'; ctx.fillText('TURN SHAPE', 24, 76);
+
+        const useRaw = compareRawGps && run.trail === 'Catedral 2000';
+        const srcBadge = (!useRaw && run.tsrc === 'gi') ? 'GPS+IMU' : 'GPS';
+        rr(ctx, 134, 56, 74, 28, 10, '#101622', srcBadge === 'GPS+IMU' ? '#10d694' : '#38bdf8');
+        ctx.fillStyle = srcBadge === 'GPS+IMU' ? '#10d694' : '#38bdf8';
+        ctx.font = '800 11px system-ui'; ctx.textAlign = 'center';
+        ctx.fillText(srcBadge, 171, 74);
+        ctx.textAlign = 'left';
+
+        rr(ctx, 218, 54, 168, 32, 14, '#1a2436', lens === 'speed' ? '#fb923c' : '#38bdf8');
+        ctx.fillStyle = '#fff'; ctx.font = '700 13px system-ui'; ctx.textAlign = 'center';
+        ctx.fillText(lens === 'speed' ? 'SPEED HEAT' : 'TOE / HEEL', 302, 75);
+        ctx.textAlign = 'left';
+
+        rr(ctx, 24, 96, 362, 310, 22, '#101622', '#2d3e58');
+        // Subtle fall-line grid
+        ctx.strokeStyle = '#1e2b40'; ctx.lineWidth = 1; ctx.setLineDash([4, 6]);
+        ctx.beginPath(); ctx.moveTo(205, 114); ctx.lineTo(205, 392); ctx.stroke();
+        ctx.setLineDash([]);
+
+        const rawArr = useRaw ? RAW_CATEDRAL_V02_TRK : (run.trk || []);
         const pts = [];
-        for (let i = 0; i + 2 < run.trk.length; i += 3) {
-          pts.push({ x: 56 + (run.trk[i]/1000)*298, y: 122 + (run.trk[i+1]/1000)*258, s: run.trk[i+2] });
+        for (let i = 0; i + 2 < rawArr.length; i += 3) {
+          pts.push({ x: 48 + (rawArr[i] / 1000) * 314, y: 118 + (rawArr[i + 1] / 1000) * 266, s: rawArr[i + 2] });
         }
-        let peak = pts[0];
-        ctx.lineWidth = 6; ctx.lineCap = 'round';
-        for (let i = 0; i + 1 < pts.length; i++) {
-          if (pts[i].s > peak.s) peak = pts[i];
-          ctx.strokeStyle = lens === 'speed' ? speedCol(pts[i].s) : (pts[i+1].x >= pts[i].x ? '#38bdf8' : '#fb923c');
-          ctx.beginPath(); ctx.moveTo(pts[i].x, pts[i].y); ctx.lineTo(pts[i+1].x, pts[i+1].y); ctx.stroke();
+        if (pts.length >= 2) {
+          let peak = pts[0];
+          ctx.lineWidth = 5.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+          for (let i = 0; i + 1 < pts.length; i++) {
+            if (pts[i].s > peak.s) peak = pts[i];
+            let segCol;
+            if (lens === 'speed') segCol = speedCol(pts[i].s);
+            else {
+              let isToe = pts[i + 1].x >= pts[i].x;
+              if (run.kinds && run.kinds.length > 0) {
+                const ti = Math.min(run.kinds.length - 1, Math.floor((i * run.kinds.length) / pts.length));
+                const k = run.kinds[ti];
+                if (k === 'T' || k === 't') isToe = true;
+                else if (k === 'H' || k === 'h') isToe = false;
+              }
+              segCol = isToe ? '#38bdf8' : '#fb923c';
+            }
+            ctx.strokeStyle = segCol;
+            ctx.beginPath(); ctx.moveTo(pts[i].x, pts[i].y); ctx.lineTo(pts[i + 1].x, pts[i + 1].y); ctx.stroke();
+          }
+          ctx.fillStyle = '#10d694'; ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, 6, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(pts[pts.length - 1].x, pts[pts.length - 1].y, 6, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(peak.x, peak.y, 12, 0, Math.PI * 2); ctx.stroke();
+          ctx.fillStyle = '#f43f5e'; ctx.beginPath(); ctx.arc(peak.x, peak.y, 6, 0, Math.PI * 2); ctx.fill();
+          const lx = Math.max(36, Math.min(286, peak.x + 14));
+          const ly = Math.max(114, Math.min(372, peak.y - 12));
+          rr(ctx, lx - 4, ly - 4, 90, 24, 8, '#000', '#f43f5e');
+          ctx.fillStyle = '#fff'; ctx.font = '700 13px system-ui';
+          ctx.fillText(`MAX ${run.spd.toFixed(0)}`, lx + 6, ly + 13);
         }
-        ctx.fillStyle = '#f43f5e'; ctx.beginPath(); ctx.arc(peak.x, peak.y, 8, 0, Math.PI*2); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.font = '700 14px system-ui';
-        ctx.fillText(`MAX ${run.spd.toFixed(0)}`, Math.min(310, peak.x + 14), peak.y + 4);
-        rr(24, 416, 362, 54, 16, '#101622');
-        ctx.fillStyle = '#94a3b8'; ctx.fillText(`TOE ${run.toe}  ·  HEEL ${run.heel}  ·  SWITCH ${run.sw}`, 44, 449);
-      } else if (page === 2) {
-        ctx.fillStyle = '#fff'; ctx.font = '700 17px system-ui'; ctx.fillText('HOW TO MOVE', 28, 76);
-        rr(24, 96, 362, 232, 22, '#101622', '#2d3e58');
-        const midY = 212;
-        ctx.strokeStyle = '#52627a'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(38, midY); ctx.lineTo(372, midY); ctx.stroke();
-        const n = Math.min(run.kinds.length, run.loads.length, 32);
-        const slot = Math.floor(330 / n);
-        for (let i = 0; i < n; i++) {
-          const k = run.kinds[i], g = run.loads[i] / 10;
-          const h = Math.min(74, Math.max(8, (g / 2.6) * 74));
-          const isToe = k === 'T' || k === 't';
-          const col = (k === 't' || k === 'h') ? '#a78bfa' : (isToe ? '#38bdf8' : '#fb923c');
-          rr(40 + i * slot, isToe ? midY - h - 2 : midY + 3, Math.max(4, slot - 3), h, 2, col);
+
+        rr(ctx, 24, 416, 362, 54, 16, '#101622');
+        ctx.font = '700 13px system-ui';
+        if (lens === 'speed') {
+          ctx.fillStyle = '#38bdf8'; ctx.fillText('● CRUISE', 42, 448);
+          ctx.fillStyle = '#fb923c'; ctx.fillText('● FAST', 162, 448);
+          ctx.fillStyle = '#f43f5e'; ctx.fillText('● APEX', 274, 448);
+        } else {
+          ctx.fillStyle = '#38bdf8'; ctx.fillText(`● TOE ${run.toe}`, 42, 448);
+          ctx.fillStyle = '#fb923c'; ctx.fillText(`● HEEL ${run.heel}`, 160, 448);
+          ctx.fillStyle = '#a78bfa'; ctx.fillText(`SW ${run.sw}`, 290, 448);
         }
-        rr(24, 342, 362, 126, 22, '#1a2436', '#10d694');
-        ctx.fillStyle = '#10d694'; ctx.font = '700 13px system-ui'; ctx.fillText('COACH CUE', 42, 370);
-        ctx.fillStyle = '#fff'; ctx.font = '800 22px system-ui';
-        ctx.fillText(run.spd >= 65 ? 'MACH CHICKEN!' : 'BALANCED CARVE', 42, 405);
-        ctx.fillStyle = '#94a3b8'; ctx.font = '600 14px system-ui';
-        ctx.fillText('Bilateral per-turn G-load & chatter telemetry', 42, 438);
+
+      } else if (targetPage === 2) {
+        ctx.fillStyle = '#fff'; ctx.font = '800 16px system-ui'; ctx.fillText('HOW TO MOVE', 24, 76);
+
+        // Compute toe/heel symmetry
+        let toeSum = 0, heelSum = 0, toeN = 0, heelN = 0;
+        for (let i = 0; i < (run.kinds || '').length; i++) {
+          const k = run.kinds[i], g = (run.loads[i] || 10) / 10;
+          if (k === 'T' || k === 't') { toeSum += g; toeN++; }
+          else { heelSum += g; heelN++; }
+        }
+        const toeAvg = toeN ? toeSum / toeN : 0;
+        const heelAvg = heelN ? heelSum / heelN : 0;
+        const maxSide = Math.max(toeAvg, heelAvg);
+        const sym = maxSide > 0.05 ? Math.round((Math.min(toeAvg, heelAvg) / maxSide) * 100) : 0;
+        const symCol = sym >= 82 ? '#10d694' : sym > 0 ? '#fbbf24' : '#64748b';
+
+        rr(ctx, 256, 54, 130, 32, 14, '#1a2436', symCol);
+        ctx.fillStyle = symCol; ctx.font = '800 14px system-ui'; ctx.textAlign = 'center';
+        ctx.fillText(sym > 0 ? `SYM ${sym}%` : 'GPS ONLY', 321, 75);
+        ctx.textAlign = 'left';
+
+        // Variable-width bilateral turn chart
+        rr(ctx, 24, 96, 362, 218, 22, '#101622', '#2d3e58');
+        const midY = 205;
+        ctx.fillStyle = '#38bdf8'; ctx.font = '700 13px system-ui';
+        ctx.fillText(toeN ? `TOE ${toeAvg.toFixed(1)}G` : 'TOE --', 38, 118);
+        ctx.fillStyle = run.chat > 0.45 ? '#fbbf24' : '#10d694'; ctx.textAlign = 'right';
+        ctx.fillText(run.chat > 0 ? `CHAT ${run.chat.toFixed(2)}G` : 'NO PODS', 372, 118);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#fb923c';
+        ctx.fillText(heelN ? `HEEL ${heelAvg.toFixed(1)}G` : 'HEEL --', 38, 302);
+        ctx.fillStyle = '#64748b'; ctx.font = '700 11px system-ui'; ctx.textAlign = 'right';
+        ctx.fillText('WIDTH = TURN LENGTH', 372, 302);
+        ctx.textAlign = 'left';
+
+        ctx.strokeStyle = '#52627a'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(38, midY); ctx.lineTo(372, midY); ctx.stroke();
+
+        const n = Math.min((run.kinds || '').length, (run.loads || []).length, 36);
+        if (n > 0) {
+          const durs = [];
+          let totalDur = 0;
+          for (let i = 0; i < n; i++) {
+            const d = Math.max(6, (run.durs && run.durs[i]) ? run.durs[i] : 20);
+            durs.push(d);
+            totalDur += d;
+          }
+          const availW = 330;
+          const gap = n > 24 ? 1.5 : 2.5;
+          const usableW = Math.max(n * 3, availW - gap * (n - 1));
+          let curX = 40;
+          for (let i = 0; i < n; i++) {
+            const w = Math.max(3, (usableW * durs[i]) / totalDur);
+            const k = run.kinds[i], g = run.loads[i] / 10;
+            const h = Math.min(68, Math.max(8, (g / 2.8) * 68));
+            const isToe = k === 'T' || k === 't';
+            const col = (k === 't' || k === 'h') ? '#a78bfa' : (isToe ? '#38bdf8' : '#fb923c');
+            rr(ctx, Math.round(curX), isToe ? midY - h - 2 : midY + 3, Math.max(3, Math.round(w)), h, 2, col);
+            curX += w + gap;
+          }
+        } else {
+          ctx.fillStyle = '#64748b'; ctx.font = '700 14px system-ui'; ctx.textAlign = 'center';
+          ctx.fillText('Connect board pod for turn bars', 205, midY - 12);
+          ctx.textAlign = 'left';
+        }
+
+        // Scrollable Multi-Sentence COACH CUE card
+        rr(ctx, 24, 326, 362, 144, 20, '#192335', symCol, 1.8);
+        const lines = wrapLines(run.cue, 26);
+        const visLines = 4;
+        const maxOffset = Math.max(0, lines.length - visLines);
+        const off = Math.min(coachScroll, maxOffset);
+        const totalPages = Math.max(1, Math.ceil(lines.length / 2));
+        const curPage = Math.min(totalPages, Math.floor(off / 2) + 1);
+
+        ctx.fillStyle = symCol; ctx.font = '800 13px system-ui';
+        ctx.fillText('COACH CUE', 40, 350);
+        ctx.fillStyle = '#10d694'; ctx.font = '700 12px system-ui'; ctx.textAlign = 'right';
+        ctx.fillText(maxOffset > 0 ? `${curPage}/${totalPages} TAP TO SCROLL` : '1/1', 368, 350);
+        ctx.textAlign = 'left';
+
+        ctx.fillStyle = '#f8fafc'; ctx.font = '600 14.5px system-ui';
+        for (let r = 0; r < visLines; r++) {
+          const line = lines[off + r];
+          if (!line) break;
+          ctx.fillText(line, 40, 376 + r * 23);
+        }
+
+        // Right-edge scroll thumb
+        if (maxOffset > 0) {
+          const trackX = 374, trackY = 362, trackH = 92;
+          rr(ctx, trackX, trackY, 5, trackH, 3, '#0b101a');
+          const thumbH = Math.max(22, Math.round((visLines / lines.length) * trackH));
+          const thumbY = trackY + Math.round((off / maxOffset) * (trackH - thumbH));
+          rr(ctx, trackX, thumbY, 5, thumbH, 3, '#10d694');
+        }
+
       } else {
-        rr(24, 56, 362, 54, 18, '#101622', '#10d694');
-        ctx.fillStyle = '#fff'; ctx.font = '700 17px system-ui'; ctx.fillText('GLOVE CONTROL · HOLD 2.0s', 44, 89);
-        ctx.strokeStyle = '#10d694'; ctx.lineWidth = 10;
-        ctx.beginPath(); ctx.arc(128, 224, 78, 0, Math.PI * 2); ctx.stroke();
-        ctx.fillStyle = '#fff'; ctx.font = '700 16px system-ui'; ctx.fillText('HOLD 2.0s', 88, 220);
-        ctx.fillStyle = '#10d694'; ctx.fillText('PAUSE / SPEAK', 70, 246);
-        rr(24, 396, 362, 74, 18, '#1a2436', '#2d3e58');
-        ctx.fillStyle = '#10d694'; ctx.font = '700 15px system-ui'; ctx.fillText('CHARM v' + (lastHw.fw || '0.2.0'), 40, 424);
-        ctx.fillStyle = '#94a3b8'; ctx.fillText("Thx Paul O'Brien (@paulobrien · MoDaCo)", 40, 452);
+        // PANE 4: GLOVE CONTROL (IMU BUBBLE REMOVED -> VOLUME + MODE + BRIGHTNESS)
+        const stMap = {
+          recording: { txt: 'RECORDING LIVE', col: '#f43f5e' },
+          paused: { txt: 'RIDE PAUSED', col: '#fbbf24' },
+          lift: { txt: 'ON CHAIRLIFT', col: '#38bdf8' },
+          idle: { txt: 'PHONE IDLE', col: '#94a3b8' },
+        };
+        const st = stMap[recState] || stMap.idle;
+        rr(ctx, 24, 56, 362, 50, 16, '#101622', st.col, 1.8);
+        ctx.fillStyle = st.col; ctx.beginPath(); ctx.arc(48, 81, 8, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = '800 16px system-ui';
+        ctx.fillText(st.txt, 68, 87);
+
+        // Left: 2.0s Hold Safety Ring
+        const ringCx = 114, ringCy = 214, rOut = 76;
+        ctx.fillStyle = '#101622'; ctx.beginPath(); ctx.arc(ringCx, ringCy, rOut, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#2d3e58'; ctx.lineWidth = 10;
+        ctx.beginPath(); ctx.arc(ringCx, ringCy, rOut, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#10d694'; ctx.lineWidth = 10; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.arc(ringCx, ringCy, rOut, -Math.PI / 2, -Math.PI / 2 + Math.PI * 0.42); ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.font = '800 15px system-ui'; ctx.textAlign = 'center';
+        ctx.fillText('HOLD 2.0s', ringCx, ringCy - 6);
+        ctx.fillStyle = '#10d694'; ctx.font = '800 15px system-ui';
+        ctx.fillText(recState === 'recording' ? 'PAUSE' : recState === 'paused' ? 'RESUME' : 'SPEAK RUN', ringCx, ringCy + 18);
+        ctx.textAlign = 'left';
+
+        // Right: Glove-Friendly Volume + Audio Mode Stack (replaces IMU 6AX bubble)
+        rr(ctx, 210, 122, 176, 54, 16, '#192335', '#10d694', 1.6);
+        ctx.fillStyle = '#fff'; ctx.font = '800 19px system-ui'; ctx.textAlign = 'center';
+        ctx.fillText('VOL +', 298, 156);
+
+        const modeCol = audioMode === 2 ? '#f43f5e' : audioMode === 1 ? '#fbbf24' : '#38bdf8';
+        rr(ctx, 210, 182, 176, 64, 16, '#101622', modeCol, 1.6);
+        ctx.fillStyle = '#fff'; ctx.font = '800 18px system-ui';
+        ctx.fillText(audioMode === 2 ? 'MUTED' : `${AUDIO_MODES[audioMode]} ${volPct}%`, 298, 210);
+        // 5-bar volume meter
+        const filledBars = audioMode === 2 ? 0 : Math.ceil(volPct / 20);
+        for (let b = 0; b < 5; b++) {
+          rr(ctx, 228 + b * 29, 224, 22, 10, 4, b < filledBars ? modeCol : '#1f2c42');
+        }
+
+        rr(ctx, 210, 252, 176, 54, 16, '#192335', '#38bdf8', 1.6);
+        ctx.fillStyle = '#fff'; ctx.font = '800 19px system-ui';
+        ctx.fillText('VOL -', 298, 286);
+        ctx.textAlign = 'left';
+
+        // Row below: Wake+Auto-Flip toggle + Brightness SUN/DIM toggle
+        rr(ctx, 24, 320, 224, 50, 15, '#101622', wakeAndFlip ? '#10d694' : '#2d3e58', 1.5);
+        ctx.fillStyle = '#fff'; ctx.font = '700 14px system-ui';
+        ctx.fillText('WAKE + FLIP', 40, 350);
+        ctx.fillStyle = wakeAndFlip ? '#10d694' : '#64748b'; ctx.font = '800 14px system-ui'; ctx.textAlign = 'right';
+        ctx.fillText(wakeAndFlip ? 'ON' : 'OFF', 234, 350);
+        ctx.textAlign = 'left';
+
+        rr(ctx, 258, 320, 128, 50, 15, '#101622', dimMode ? '#fbbf24' : '#38bdf8', 1.5);
+        ctx.fillStyle = dimMode ? '#fbbf24' : '#38bdf8'; ctx.font = '800 14px system-ui'; ctx.textAlign = 'center';
+        ctx.fillText(dimMode ? 'DIM 35%' : 'SUN 100%', 322, 350);
+        ctx.textAlign = 'left';
+
+        // Footer credit + NVS saved runs count
+        rr(ctx, 24, 382, 362, 84, 18, '#192335', '#2d3e58');
+        ctx.fillStyle = '#10d694'; ctx.font = '800 15px system-ui';
+        ctx.fillText(`CHARM v0.3.0   SAVED ${PRESET_ORDER.length}/5 RUNS`, 40, 412);
+        ctx.fillStyle = '#94a3b8'; ctx.font = '600 13.5px system-ui';
+        ctx.fillText("Thx Paul O'Brien / MoDaCo  (NVS + Auto-Sleep)", 40, 444);
       }
 
+      // Page dots
       for (let i = 0; i < 4; i++) {
-        ctx.fillStyle = i === page ? '#10d694' : '#52627a';
-        ctx.beginPath(); ctx.arc(175 + i * 20, 486, i === page ? 6 : 4, 0, Math.PI * 2); ctx.fill();
+        if (i === targetPage) rr(ctx, 175 + i * 20 - 8, 482, 16, 8, 4, '#10d694');
+        else {
+          ctx.fillStyle = '#52627a';
+          ctx.beginPath(); ctx.arc(175 + i * 20, 486, 4, 0, Math.PI * 2); ctx.fill();
+        }
       }
+    }
+
+    function drawAll() {
+      drawScreen(mainCanvas.getContext('2d'), page);
+      for (let p = 0; p < 4; p++) {
+        const mc = document.getElementById('mini' + p);
+        drawScreen(mc.getContext('2d'), p);
+        document.getElementById('miniWrap' + p).classList.toggle('active', p === page);
+      }
+      PRESET_ORDER.forEach((k, idx) => {
+        const el = document.getElementById('p_' + k);
+        if (el) el.classList.toggle('active', idx === presetIdx);
+      });
+    }
+
+    function setBoardShape(shape) {
+      bezel.className = 'bezel'
+        + (shape === 'round175c' ? ' round' : shape === 'rect18' ? ' compact' : '')
+        + (dimMode ? ' dim' : '')
+        + (flipped180 ? ' flipped' : '');
+      ['b206', 'b18', 'b175c'].forEach(id => document.getElementById(id).classList.remove('active'));
+      if (shape === 'rect206') document.getElementById('b206').classList.add('active');
+      if (shape === 'rect18') document.getElementById('b18').classList.add('active');
+      if (shape === 'round175c') document.getElementById('b175c').classList.add('active');
+      drawAll();
+    }
+
+    function setPage(p) {
+      page = p;
+      drawAll();
+      if (usbConnected) sendUsb({ t: 'page', p });
+    }
+
+    function selectPreset(key) {
+      presetIdx = Math.max(0, PRESET_ORDER.indexOf(key));
+      run = PRESETS[key];
+      coachScroll = 0;
+      drawAll();
+      if (usbConnected) sendUsb(run);
+    }
+
+    function cycleRun() {
+      presetIdx = (presetIdx + 1) % PRESET_ORDER.length;
+      run = PRESETS[PRESET_ORDER[presetIdx]];
+      coachScroll = 0;
+      drawAll();
+      if (usbConnected) sendUsb({ t: 'run_next' });
+    }
+
+    function toggleRawGpsCompare() {
+      compareRawGps = !compareRawGps;
+      document.getElementById('btnCompareGps').textContent = compareRawGps
+        ? 'Pane 2 Compare: v0.2 Raw 1Hz GPS (Flat)'
+        : 'Pane 2 Compare: v0.3 GPS+IMU Fused';
+      if (run.trail !== 'Catedral 2000') selectPreset('catedral');
+      page = 1;
+      drawAll();
+    }
+
+    function stepVolume(dir) {
+      if (audioMode === 2 && dir > 0) audioMode = 0;
+      volStepIdx = Math.max(0, Math.min(VOL_STEPS.length - 1, volStepIdx + dir));
+      volPct = VOL_STEPS[volStepIdx];
+      if (volPct === 0) audioMode = 2;
+      drawAll();
+      if (usbConnected) sendUsb({ t: 'vol', v: volPct, m: audioMode });
+    }
+
+    function cycleAudioMode() {
+      audioMode = (audioMode + 1) % 3;
+      if (audioMode !== 2 && volPct === 0) { volStepIdx = 2; volPct = 55; }
+      drawAll();
+      if (usbConnected) sendUsb({ t: 'vol', v: volPct, m: audioMode });
+    }
+
+    function toggleDim() {
+      dimMode = !dimMode;
+      bezel.classList.toggle('dim', dimMode);
+      document.getElementById('btnDim').textContent = dimMode ? 'Brightness: DIM 35%' : 'Brightness: SUN 100%';
+      drawAll();
+      if (usbConnected) sendUsb({ t: 'bright', dim: dimMode ? 1 : 0 });
+    }
+
+    function toggleWakeFlip() {
+      wakeAndFlip = !wakeAndFlip;
+      document.getElementById('btnWake').textContent = wakeAndFlip ? 'Wake + Auto-Flip: ON' : 'Wake + Auto-Flip: OFF';
+      document.getElementById('btnWake').classList.toggle('active', wakeAndFlip);
+      drawAll();
+      if (usbConnected) sendUsb({ t: 'flip', on: wakeAndFlip ? 1 : 0 });
+    }
+
+    function toggleZipperFlip() {
+      flipped180 = !flipped180;
+      bezel.classList.toggle('flipped', flipped180);
+      document.getElementById('btnFlip').textContent = flipped180 ? 'Zipper 180 Flip: INVERTED' : 'Zipper 180 Flip: Upright';
+    }
+
+    function setRecState(st) {
+      recState = st;
+      drawAll();
+      if (usbConnected) sendUsb({ t: 'rec', st, sec: st === 'idle' ? 0 : 862, runs: 4, canEnd: st === 'recording' ? 1 : 0 });
     }
 
     function scheduleRetry() {
       if (retryTimer) return;
-      retryTimer = setTimeout(() => {
-        retryTimer = null;
-        if (!usbConnected) pingBoard();
-      }, 2500);
+      retryTimer = setTimeout(() => { retryTimer = null; if (!usbConnected) pingBoard(); }, 4000);
     }
 
     async function sendUsb(payload) {
-      const res = await fetch('/api/send', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      document.getElementById('log').textContent = JSON.stringify(data, null, 2);
-      if (data.ok && data.reply && data.reply.t === 'hello') {
-        usbConnected = true;
-        lastHw = data.reply;
-        document.getElementById('usbStatus').textContent = `LIVE · ${lastHw.board || 'Charm'} · BAT ${lastHw.bat}%`;
-      } else if (!data.ok) {
-        usbConnected = false;
-        document.getElementById('usbStatus').textContent = 'Device: Unplugged (retrying…)';
-        scheduleRetry();
-      }
-      draw();
+      try {
+        const res = await fetch('/api/send', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        document.getElementById('log').textContent = JSON.stringify(data, null, 2);
+        if (data.ok && data.reply && data.reply.t === 'hello') {
+          usbConnected = true;
+          lastHw = data.reply;
+          document.getElementById('usbStatus').className = 'badge';
+          document.getElementById('usbStatus').textContent = `LIVE · ${lastHw.board || 'Charm'} · v${lastHw.fw} · BAT ${lastHw.bat}%`;
+        } else if (!data.ok) {
+          usbConnected = false;
+          document.getElementById('usbStatus').className = 'badge warn';
+          document.getElementById('usbStatus').textContent = 'Device: Unplugged (Preview Mode)';
+          scheduleRetry();
+        }
+        drawAll();
+      } catch {}
     }
 
     async function pingBoard() {
@@ -421,42 +1010,62 @@
         if (data.ok && data.reply) {
           usbConnected = true;
           lastHw = data.reply;
+          document.getElementById('usbStatus').className = 'badge';
           document.getElementById('usbStatus').textContent = `LIVE · ${lastHw.board || 'Charm'} · v${lastHw.fw}`;
         } else {
           usbConnected = false;
-          document.getElementById('usbStatus').textContent = 'Device: Unplugged (retrying…)';
+          document.getElementById('usbStatus').className = 'badge warn';
+          document.getElementById('usbStatus').textContent = 'Device: Unplugged (Preview Mode)';
           scheduleRetry();
         }
       } catch {
         usbConnected = false;
-        document.getElementById('usbStatus').textContent = 'Device: Studio server offline';
+        document.getElementById('usbStatus').className = 'badge warn';
+        document.getElementById('usbStatus').textContent = 'Device: Preview Mode';
         scheduleRetry();
       }
-      draw();
+      drawAll();
     }
 
-    function setPage(p) {
-      page = p;
-      draw();
-      sendUsb({ t: 'page', p });
-    }
+    mainCanvas.addEventListener('click', (e) => {
+      const rect = mainCanvas.getBoundingClientRect();
+      let x = (e.clientX - rect.left) * (410 / rect.width);
+      let y = (e.clientY - rect.top) * (502 / rect.height);
+      if (flipped180) { x = 410 - x; y = 502 - y; }
 
-    function pushPreset(key) {
-      run = PRESETS[key];
-      page = 0;
-      draw();
-      sendUsb(run);
-    }
-
-    canvas.addEventListener('click', (e) => {
-      const rect = e.target.getBoundingClientRect();
-      const y = (e.clientY - rect.top) * (502 / rect.height);
-      if (page === 0 && y > 380) sendUsb({ t: 'say' });
-      else if (page === 1 && y < 105) { lens = lens === 'speed' ? 'polarity' : 'speed'; draw(); }
-      else setPage((page + 1) % 4);
+      if (page === 0) {
+        if (y >= 54 && y <= 102) { cycleRun(); return; }
+        if (y >= 388) { sendUsb({ t: 'say' }); return; }
+      } else if (page === 1) {
+        if (y <= 102) { lens = lens === 'speed' ? 'polarity' : 'speed'; drawAll(); return; }
+      } else if (page === 2) {
+        if (y >= 324) {
+          const lines = wrapLines(run.cue, 26);
+          const maxOff = Math.max(0, lines.length - 4);
+          coachScroll = coachScroll >= maxOff ? 0 : Math.min(maxOff, coachScroll + 2);
+          drawAll();
+          return;
+        }
+      } else if (page === 3) {
+        if (x >= 206 && y >= 118 && y <= 178) { stepVolume(1); return; }
+        if (x >= 206 && y >= 180 && y <= 248) { cycleAudioMode(); return; }
+        if (x >= 206 && y >= 250 && y <= 310) { stepVolume(-1); return; }
+        if (x <= 250 && y >= 316 && y <= 374) { toggleWakeFlip(); return; }
+        if (x > 250 && y >= 316 && y <= 374) { toggleDim(); return; }
+      }
+      setPage((page + 1) % 4);
     });
 
-    draw();
+    mainCanvas.addEventListener('wheel', (e) => {
+      if (page !== 2) return;
+      e.preventDefault();
+      const lines = wrapLines(run.cue, 26);
+      const maxOff = Math.max(0, lines.length - 4);
+      coachScroll = Math.max(0, Math.min(maxOff, coachScroll + (e.deltaY > 0 ? 1 : -1)));
+      drawAll();
+    }, { passive: false });
+
+    drawAll();
     pingBoard();
   </script>
 </body>

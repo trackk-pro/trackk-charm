@@ -5,11 +5,11 @@
 // Trackk "The Charm" firmware config and protocol constants.
 // Inspired by Paul O'Brien (@paulobrien / MoDaCo) and his Waveshare Muse Gadget work.
 
-#define CHARM_FW_VERSION "0.2.0"
+#define CHARM_FW_VERSION "0.3.0"
 #define CHARM_DEVICE_NAME "Trackk Charm"
 
 #define AUDIO_SAMPLE_RATE 16000
-#define AUDIO_VOLUME_DEFAULT 88
+#define AUDIO_VOLUME_DEFAULT 65
 
 // BLE GATT UUIDs (must match Trackk mobile app src/charm/charmProtocol.ts)
 #define CHARM_SERVICE_UUID "7a4c0001-b5a3-f393-e0a9-e50e24dcca9e"

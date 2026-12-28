@@ -23,23 +23,16 @@ struct CharmLayout {
 
   // Top chrome pills
   CharmRect linkPill;
+  CharmRect modePill;
   CharmRect batPill;
   int16_t chromeTextY;
   int16_t dotsY;
   int16_t dotsStartX;
 
-  // Screen 0: Top Speed Hero
+  // Screen 0: Split Hero (Top+Avg Speed | Toe/Heel Median + Peak Edge)
   CharmRect trailCard;
-  int16_t gaugeCx;
-  int16_t gaugeCy;
-  int16_t gaugeROuter;
-  int16_t gaugeRInner;
-  int16_t speedLabelY;
-  int16_t speedValueY;
-  uint8_t speedTextSize;
-  int16_t speedCharW;
-  int16_t unitY;
-  uint8_t unitTextSize;
+  CharmRect speedCard;
+  CharmRect edgeCard;
   int16_t tileY;
   int16_t tileH;
   int16_t tileW;
@@ -49,27 +42,35 @@ struct CharmLayout {
   // Screen 1: Turn Shape Snow Track
   int16_t headerTitleX;
   int16_t headerTitleY;
+  CharmRect srcBadge;
   CharmRect lensPill;
   CharmRect mapBox;
   CharmRect legendBox;
 
-  // Screen 2: How to Move Bilateral G-load Graph
+  // Screen 2: How to Move Bilateral Variable-Width Graph + Scrollable Coach Cue
   CharmRect symPill;
   CharmRect chartBox;
   int16_t maxBarH;
   CharmRect coachCard;
+  uint8_t coachVisLines;
+  uint8_t coachLineChars;
 
-  // Screen 3: Glove Control
+  // Screen 3: Glove Control (2.0s Hold Ring + Volume/Mode Stack + Wake/Flip + Sun/Dim)
   CharmRect recCard;
   int16_t ringCx;
   int16_t ringCy;
   int16_t ringROuter;
   int16_t ringRInner;
-  int16_t imuCx;
-  int16_t imuCy;
-  int16_t imuR;
+  CharmRect volUpBtn;
+  CharmRect volModeBtn;
+  CharmRect volDownBtn;
   CharmRect liftCard;
+  CharmRect brightCard;
   CharmRect creditCard;
+
+  bool hitTrailCard(int16_t px, int16_t py) const {
+    return trailCard.contains(px, py, 6);
+  }
 
   bool hitSpeakButton(int16_t px, int16_t py) const {
     return speakBtn.contains(px, py, 10);
@@ -79,14 +80,37 @@ struct CharmLayout {
     return lensPill.contains(px, py, 14) || py < (mapBox.y + 4);
   }
 
+  bool hitCoachCard(int16_t px, int16_t py) const {
+    return coachCard.contains(px, py, 6);
+  }
+
+  bool hitVolUp(int16_t px, int16_t py) const {
+    return volUpBtn.contains(px, py, 6);
+  }
+
+  bool hitVolMode(int16_t px, int16_t py) const {
+    return volModeBtn.contains(px, py, 4);
+  }
+
+  bool hitVolDown(int16_t px, int16_t py) const {
+    return volDownBtn.contains(px, py, 6);
+  }
+
   bool hitLiftWakeToggle(int16_t px, int16_t py) const {
     return liftCard.contains(px, py, 6);
   }
 
+  bool hitBrightToggle(int16_t px, int16_t py) const {
+    return brightCard.contains(px, py, 6);
+  }
+
   bool hitHoldRing(int16_t px, int16_t py) const {
+    if (hitVolUp(px, py) || hitVolMode(px, py) || hitVolDown(px, py)) {
+      return false;
+    }
     int32_t dx = px - ringCx;
     int32_t dy = py - ringCy;
-    int32_t r = ringROuter + 18;
+    int32_t r = ringROuter + 10;
     return (dx * dx + dy * dy) <= (r * r);
   }
 };
@@ -100,148 +124,139 @@ inline CharmLayout makeCharmLayout() {
 
 #if CHARM_DISPLAY_SHAPE == CHARM_SHAPE_ROUND
   // Round 466x466 (1.75C) safe-inset geometry keeps every pill & card inside the bezel chord.
-  L.linkPill = {96, 34, 130, 30};
-  L.batPill = {256, 34, 114, 30};
-  L.chromeTextY = 42;
+  L.linkPill = {92, 34, 114, 28};
+  L.modePill = {210, 34, 62, 28};
+  L.batPill = {276, 34, 98, 28};
+  L.chromeTextY = 41;
   L.dotsY = 442;
   L.dotsStartX = 203;
 
-  L.trailCard = {66, 72, 334, 38};
-  L.gaugeCx = 233;
-  L.gaugeCy = 206;
-  L.gaugeROuter = 96;
-  L.gaugeRInner = 85;
-  L.speedLabelY = 138;
-  L.speedValueY = 172;
-  L.speedTextSize = 6;
-  L.speedCharW = 36;
-  L.unitY = 232;
-  L.unitTextSize = 3;
+  L.trailCard = {66, 70, 334, 38};
+  L.speedCard = {52, 116, 176, 154};
+  L.edgeCard = {238, 116, 176, 154};
   L.tileY = 278;
-  L.tileH = 68;
+  L.tileH = 66;
   L.tileW = 104;
   L.tileXs[0] = 68;
   L.tileXs[1] = 181;
   L.tileXs[2] = 294;
-  L.speakBtn = {96, 360, 274, 62};
+  L.speakBtn = {96, 356, 274, 62};
 
-  L.headerTitleX = 76;
-  L.headerTitleY = 82;
-  L.lensPill = {234, 72, 160, 32};
-  L.mapBox = {52, 112, 362, 246};
-  L.legendBox = {86, 368, 294, 52};
+  L.headerTitleX = 72;
+  L.headerTitleY = 80;
+  L.srcBadge = {196, 72, 68, 28};
+  L.lensPill = {270, 72, 128, 30};
+  L.mapBox = {52, 110, 362, 248};
+  L.legendBox = {86, 368, 294, 50};
 
-  L.symPill = {264, 72, 128, 32};
-  L.chartBox = {50, 112, 366, 204};
-  L.maxBarH = 62;
-  L.coachCard = {74, 326, 318, 102};
+  L.symPill = {264, 72, 128, 30};
+  L.chartBox = {50, 110, 366, 196};
+  L.maxBarH = 58;
+  L.coachCard = {74, 316, 318, 112};
+  L.coachVisLines = 3;
+  L.coachLineChars = 22;
 
-  L.recCard = {66, 72, 334, 48};
-  L.ringCx = 152;
-  L.ringCy = 216;
-  L.ringROuter = 78;
-  L.ringRInner = 69;
-  L.imuCx = 318;
-  L.imuCy = 216;
-  L.imuR = 58;
-  L.liftCard = {66, 310, 334, 46};
-  L.creditCard = {94, 366, 278, 58};
+  L.recCard = {66, 70, 334, 44};
+  L.ringCx = 148;
+  L.ringCy = 206;
+  L.ringROuter = 72;
+  L.ringRInner = 63;
+  L.volUpBtn = {236, 124, 154, 48};
+  L.volModeBtn = {236, 178, 154, 56};
+  L.volDownBtn = {236, 240, 154, 48};
+  L.liftCard = {66, 298, 212, 46};
+  L.brightCard = {284, 298, 116, 46};
+  L.creditCard = {94, 354, 278, 66};
 #elif LCD_WIDTH <= 380
   // Compact rectangular 368x448 (1.8") scaled layout.
-  L.linkPill = {16, 12, 126, 28};
-  L.batPill = {244, 12, 108, 28};
+  L.linkPill = {14, 12, 114, 28};
+  L.modePill = {134, 12, 92, 28};
+  L.batPill = {232, 12, 122, 28};
   L.chromeTextY = 19;
   L.dotsY = 434;
   L.dotsStartX = 154;
 
-  L.trailCard = {16, 48, 336, 38};
-  L.gaugeCx = 184;
-  L.gaugeCy = 196;
-  L.gaugeROuter = 100;
-  L.gaugeRInner = 89;
-  L.speedLabelY = 124;
-  L.speedValueY = 160;
-  L.speedTextSize = 6;
-  L.speedCharW = 36;
-  L.unitY = 222;
-  L.unitTextSize = 3;
-  L.tileY = 270;
+  L.trailCard = {14, 48, 340, 38};
+  L.speedCard = {14, 94, 165, 166};
+  L.edgeCard = {189, 94, 165, 166};
+  L.tileY = 268;
   L.tileH = 68;
-  L.tileW = 106;
-  L.tileXs[0] = 16;
-  L.tileXs[1] = 131;
+  L.tileW = 108;
+  L.tileXs[0] = 14;
+  L.tileXs[1] = 130;
   L.tileXs[2] = 246;
-  L.speakBtn = {16, 352, 336, 64};
+  L.speakBtn = {14, 348, 340, 66};
 
-  L.headerTitleX = 20;
+  L.headerTitleX = 16;
   L.headerTitleY = 56;
-  L.lensPill = {190, 48, 162, 30};
-  L.mapBox = {16, 86, 336, 274};
-  L.legendBox = {16, 368, 336, 50};
+  L.srcBadge = {144, 48, 66, 28};
+  L.lensPill = {216, 48, 138, 30};
+  L.mapBox = {14, 86, 340, 274};
+  L.legendBox = {14, 368, 340, 48};
 
-  L.symPill = {224, 48, 128, 30};
-  L.chartBox = {16, 86, 336, 206};
-  L.maxBarH = 64;
-  L.coachCard = {16, 302, 336, 116};
+  L.symPill = {226, 48, 128, 30};
+  L.chartBox = {14, 86, 340, 194};
+  L.maxBarH = 58;
+  L.coachCard = {14, 288, 340, 128};
+  L.coachVisLines = 3;
+  L.coachLineChars = 24;
 
-  L.recCard = {16, 48, 336, 48};
-  L.ringCx = 112;
-  L.ringCy = 196;
-  L.ringROuter = 78;
-  L.ringRInner = 69;
-  L.imuCx = 276;
-  L.imuCy = 196;
-  L.imuR = 58;
-  L.liftCard = {16, 294, 336, 48};
-  L.creditCard = {16, 352, 336, 66};
+  L.recCard = {14, 48, 340, 46};
+  L.ringCx = 102;
+  L.ringCy = 190;
+  L.ringROuter = 72;
+  L.ringRInner = 63;
+  L.volUpBtn = {190, 106, 164, 50};
+  L.volModeBtn = {190, 162, 164, 58};
+  L.volDownBtn = {190, 226, 164, 50};
+  L.liftCard = {14, 288, 214, 46};
+  L.brightCard = {236, 288, 118, 46};
+  L.creditCard = {14, 344, 340, 72};
 #else
   // Canonical 410x502 (2.06") AMOLED layout.
   L.linkPill = {24, 16, 132, 30};
+  L.modePill = {166, 16, 98, 30};
   L.batPill = {274, 16, 112, 30};
   L.chromeTextY = 24;
   L.dotsY = 486;
   L.dotsStartX = 175;
 
-  L.trailCard = {24, 58, 362, 42};
-  L.gaugeCx = 205;
-  L.gaugeCy = 224;
-  L.gaugeROuter = 114;
-  L.gaugeRInner = 102;
-  L.speedLabelY = 144;
-  L.speedValueY = 182;
-  L.speedTextSize = 7;
-  L.speedCharW = 42;
-  L.unitY = 250;
-  L.unitTextSize = 3;
+  L.trailCard = {24, 56, 362, 42};
+  L.speedCard = {24, 108, 175, 184};
+  L.edgeCard = {211, 108, 175, 184};
   L.tileY = 304;
   L.tileH = 74;
   L.tileW = 114;
   L.tileXs[0] = 24;
   L.tileXs[1] = 148;
   L.tileXs[2] = 272;
-  L.speakBtn = {24, 394, 362, 72};
+  L.speakBtn = {24, 392, 362, 74};
 
-  L.headerTitleX = 28;
+  L.headerTitleX = 24;
   L.headerTitleY = 62;
-  L.lensPill = {216, 54, 170, 32};
+  L.srcBadge = {148, 54, 66, 30};
+  L.lensPill = {222, 54, 164, 32};
   L.mapBox = {24, 96, 362, 310};
   L.legendBox = {24, 416, 362, 54};
 
   L.symPill = {256, 54, 130, 32};
-  L.chartBox = {24, 96, 362, 232};
-  L.maxBarH = 74;
-  L.coachCard = {24, 342, 362, 126};
+  L.chartBox = {24, 96, 362, 218};
+  L.maxBarH = 68;
+  L.coachCard = {24, 326, 362, 144};
+  L.coachVisLines = 4;
+  L.coachLineChars = 26;
 
-  L.recCard = {24, 56, 362, 54};
-  L.ringCx = 128;
-  L.ringCy = 224;
-  L.ringROuter = 88;
-  L.ringRInner = 78;
-  L.imuCx = 308;
-  L.imuCy = 224;
-  L.imuR = 66;
-  L.liftCard = {24, 330, 362, 54};
-  L.creditCard = {24, 396, 362, 74};
+  L.recCard = {24, 56, 362, 50};
+  L.ringCx = 114;
+  L.ringCy = 214;
+  L.ringROuter = 80;
+  L.ringRInner = 70;
+  L.volUpBtn = {210, 122, 176, 54};
+  L.volModeBtn = {210, 182, 176, 64};
+  L.volDownBtn = {210, 252, 176, 54};
+  L.liftCard = {24, 320, 224, 50};
+  L.brightCard = {258, 320, 128, 50};
+  L.creditCard = {24, 382, 362, 84};
 #endif
   return L;
 }

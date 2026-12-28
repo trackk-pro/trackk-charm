@@ -1,6 +1,6 @@
 {
   "name": "Trackk \u2014 The Charm",
-  "fw_version": "0.2.0",
+  "fw_version": "0.3.0",
   "protocol_version": 1,
   "service_uuid": "7a4c0001-b5a3-f393-e0a9-e50e24dcca9e",
   "boards": [
@@ -15,7 +15,7 @@
       "status": "verified",
       "status_label": "Verified on hardware",
       "marking": "My board is the rectangular Waveshare ESP32-S3-Touch-AMOLED-2.06.",
-      "fw_version": "0.2.0",
+      "fw_version": "0.3.0",
       "parts": [
         {
           "offset": 0,
@@ -38,8 +38,8 @@
         {
           "offset": 65536,
           "path": "firmware/waveshare-s3-amoled-206/firmware.bin",
-          "size": 1004752,
-          "sha256": "9108ef6a5f32d09aeec052f4fd07f40a44f40ae0c7d16972c9c3b230f90d8d34"
+          "size": 1020320,
+          "sha256": "29e0426521e65aafc37ab17caab5991472a13927178c9fd0a48fe9b5a207f770"
         }
       ]
     },
@@ -54,7 +54,7 @@
       "status": "beta",
       "status_label": "Community beta",
       "marking": "My board is the rectangular Waveshare ESP32-S3-Touch-AMOLED-1.8 V1.",
-      "fw_version": "0.2.0",
+      "fw_version": "0.3.0",
       "parts": [
         {
           "offset": 0,
@@ -77,8 +77,8 @@
         {
           "offset": 65536,
           "path": "firmware/waveshare-s3-amoled-18/firmware.bin",
-          "size": 1004768,
-          "sha256": "9d464ff1434a286fe69ef827a05d613f3986f5dab0506ef2e44cc114ec735d17"
+          "size": 1020352,
+          "sha256": "c666f181bcf63b3783e73a5e428c1531cf09ec63c6ae8cd39696bf8d99f3248c"
         }
       ]
     },
@@ -93,7 +93,7 @@
       "status": "beta",
       "status_label": "Community beta",
       "marking": "My board is the round Waveshare ESP32-S3-Touch-AMOLED-1.75C.",
-      "fw_version": "0.2.0",
+      "fw_version": "0.3.0",
       "parts": [
         {
           "offset": 0,
@@ -116,8 +116,8 @@
         {
           "offset": 65536,
           "path": "firmware/waveshare-s3-amoled-175c/firmware.bin",
-          "size": 1008320,
-          "sha256": "d0a2e29de4ca98e027f20dc0dd1171d18e95e0db9b638e190c74784d8d9aaf28"
+          "size": 1023952,
+          "sha256": "77d715b3471dffe8bcc81fc93d7c59147823e90909a3123e0b73cf50b8a8bf97"
         }
       ]
     }

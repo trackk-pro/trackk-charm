@@ -68,7 +68,7 @@ class CharmBleUsbLink {
     }
   }
 
-  void sendHello(const CharmHwStatus& hw) {
+  void sendHello(const CharmHwStatus& hw, const CharmSettings& settings, uint8_t savedRuns) {
     JsonDocument doc;
     doc["t"] = "hello";
     doc["fw"] = CHARM_FW_VERSION;
@@ -86,6 +86,11 @@ class CharmBleUsbLink {
     doc["audio"] = hw.audioOk ? 1 : 0;
     doc["ble"] = hw.bleOk ? 1 : 0;
     doc["link"] = hw.bleConnected ? 1 : 0;
+    doc["vol"] = settings.volumePct;
+    doc["amode"] = settings.audioMode;
+    doc["dim"] = settings.dimMode ? 1 : 0;
+    doc["wake"] = settings.wakeAndFlip ? 1 : 0;
+    doc["runs"] = savedRuns;
     String out;
     serializeJson(doc, out);
     sendJson(out);
@@ -110,7 +115,7 @@ class CharmBleUsbLink {
           if (onJson_) onJson_(serialBuf_.c_str(), serialBuf_.length());
           serialBuf_.clear();
         }
-      } else if (serialBuf_.length() < 4096) {
+      } else if (serialBuf_.length() < 6144) {
         serialBuf_ += c;
       }
     }
@@ -135,7 +140,6 @@ class CharmBleUsbLink {
     if (len < 2) return;
     uint8_t header = data[0];
     if (header == 0x00) {
-      // Single-frame UTF-8 JSON
       portENTER_CRITICAL(&mux_);
       blePendingMsg_ = String((const char*)(data + 1), len - 1);
       bleMsgReady_ = true;
@@ -144,7 +148,6 @@ class CharmBleUsbLink {
     }
     uint8_t seq = header & 0x3F;
     if (header & 0x40) {
-      // Start chunk: byte 1 is total chunk count, bytes 2..N are payload
       if (len < 3) return;
       chunkTotal_ = data[1];
       chunkExpectedSeq_ = 1;
@@ -158,13 +161,14 @@ class CharmBleUsbLink {
         chunkAccum_.clear();
       }
     } else if (header & 0x80) {
-      // Continuation chunk
       if (seq != chunkExpectedSeq_) {
         chunkAccum_.clear();
         chunkTotal_ = 0;
         return;
       }
-      chunkAccum_.concat((const char*)(data + 1), len - 1);
+      if (chunkAccum_.length() + (len - 1) <= 6144) {
+        chunkAccum_.concat((const char*)(data + 1), len - 1);
+      }
       chunkExpectedSeq_++;
       if (chunkExpectedSeq_ >= chunkTotal_ && chunkTotal_ > 0) {
         portENTER_CRITICAL(&mux_);

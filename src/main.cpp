@@ -5,32 +5,60 @@
 #include "audio_coach.h"
 #include "ble_usb_link.h"
 #include "charm_config.h"
+#include "charm_prefs.h"
 #include "charm_state.h"
 #include "display_ui.h"
 #include "pmu_axp2101.h"
 #include "touch_imu.h"
 
-// Trackk "The Charm" hardware-agnostic ESP32-S3 AMOLED firmware.
+// Trackk "The Charm" v0.3.0 hardware-agnostic ESP32-S3 AMOLED firmware.
 // Inspired by Paul O'Brien (@paulobrien / MoDaCo) and his Waveshare Muse Gadget work.
+
+static constexpr uint32_t POCKET_SLEEP_MS = 30000;
+static constexpr uint8_t kVolSteps[5] = {0, 35, 55, 75, 95};
 
 static CharmPmu gPmu;
 static CharmDisplayUi gUi;
 static CharmTouchImu gInput;
 static CharmAudioCoach gAudio;
 static CharmBleUsbLink gLink;
+static CharmPrefs gPrefs;
 
-static CharmRunData gRun;
+static CharmSettings gSettings;
+static CharmRunData gRuns[CharmPrefs::kMaxSavedRuns];
+static uint8_t gRunCount = 0;
+static uint8_t gRunIdx = 0;
+static bool gHasRealRuns = false;
+
 static CharmRecState gRec;
 static CharmHwStatus gHw;
 
 static uint8_t gPage = 0;
 static TrackLensMode gTrackLens = LENS_SPEED;
-static bool gLiftWakeOn = true;
+static uint8_t gCoachScroll = 0;
+static bool gFlipped180 = false;
+static bool gSwallowWakeTouch = false;
+
 static uint32_t gLastActivityMs = 0;
 static uint32_t gLastRenderMs = 0;
 static uint32_t gLastPmuMs = 0;
 static uint8_t gHoldBeepStep = 0;
 static bool gDirty = true;
+
+static CharmRunData& activeRun() {
+  return gRuns[gRunIdx < gRunCount ? gRunIdx : 0];
+}
+
+static uint8_t currentCoachMaxScroll() {
+  const CharmRunData& r = activeRun();
+  RunCoachInsight insight = analyzeRunCoaching(
+      r, V_MACH, V_LOCKED_IN, V_DRIVE_HEEL, V_PRESS_TOE, V_SMOOTH);
+  char fullCoach[MAX_COACH_TEXT];
+  buildDefaultCoachText(r, insight, fullCoach, sizeof(fullCoach));
+  CoachWrappedLines wrapped = wrapCoachText(fullCoach, gUi.layout().coachLineChars);
+  uint8_t vis = gUi.layout().coachVisLines;
+  return (wrapped.count > vis) ? (wrapped.count - vis) : 0;
+}
 
 static void markActive() {
   gLastActivityMs = millis();
@@ -38,6 +66,58 @@ static void markActive() {
     gUi.setScreenOn(true);
     gDirty = true;
   }
+}
+
+static void applyAndSaveVolume(int dir) {
+  uint8_t nextVol = gSettings.volumePct;
+  if (dir > 0) {
+    if (gSettings.audioMode == AUDIO_MODE_MUTE) {
+      gSettings.audioMode = AUDIO_MODE_VOICE;
+    }
+    nextVol = kVolSteps[4];
+    for (int i = 0; i < 5; i++) {
+      if (kVolSteps[i] > gSettings.volumePct) {
+        nextVol = kVolSteps[i];
+        break;
+      }
+    }
+  } else if (dir < 0) {
+    nextVol = kVolSteps[0];
+    for (int i = 4; i >= 0; i--) {
+      if (kVolSteps[i] < gSettings.volumePct) {
+        nextVol = kVolSteps[i];
+        break;
+      }
+    }
+  }
+  gSettings.volumePct = nextVol;
+  if (gSettings.volumePct == 0) {
+    gSettings.audioMode = AUDIO_MODE_MUTE;
+  }
+  gAudio.applyAudioSettings(gSettings.volumePct, (CharmAudioMode)gSettings.audioMode);
+  gPrefs.saveSettings(gSettings);
+  gAudio.playTone(dir > 0 ? 880 : 587, 55);
+  gDirty = true;
+}
+
+static void cycleAndSaveAudioMode() {
+  gSettings.audioMode = (uint8_t)((gSettings.audioMode + 1) % 3);
+  if (gSettings.audioMode != AUDIO_MODE_MUTE && gSettings.volumePct == 0) {
+    gSettings.volumePct = 55;
+  }
+  gAudio.applyAudioSettings(gSettings.volumePct, (CharmAudioMode)gSettings.audioMode);
+  gPrefs.saveSettings(gSettings);
+  gAudio.playTone(740, 55);
+  gDirty = true;
+}
+
+static void cycleSavedRun() {
+  if (gRunCount <= 1) return;
+  gRunIdx = (uint8_t)((gRunIdx + 1) % gRunCount);
+  gCoachScroll = 0;
+  gPrefs.saveActiveIndex(gRunIdx, gHasRealRuns);
+  gAudio.playTone(700, 30);
+  gDirty = true;
 }
 
 static void applyIncomingJson(const char* raw, size_t len) {
@@ -49,12 +129,12 @@ static void applyIncomingJson(const char* raw, size_t len) {
   if (strcmp(t, "ping") == 0) {
     gPmu.readStatus(gHw.batteryPct, gHw.usbVbus);
     gHw.bleConnected = gLink.isConnected();
-    gLink.sendHello(gHw);
+    gLink.sendHello(gHw, gSettings, gRunCount);
     return;
   }
   if (strcmp(t, "say") == 0) {
     markActive();
-    gAudio.speakRunReport(gRun);
+    gAudio.speakRunReport(activeRun());
     gDirty = true;
     return;
   }
@@ -67,6 +147,49 @@ static void applyIncomingJson(const char* raw, size_t len) {
     markActive();
     gPage = (uint8_t)((doc["p"] | 0) % 4);
     gDirty = true;
+    return;
+  }
+  if (strcmp(t, "run_next") == 0) {
+    markActive();
+    cycleSavedRun();
+    gLink.sendHello(gHw, gSettings, gRunCount);
+    return;
+  }
+  if (strcmp(t, "vol") == 0) {
+    markActive();
+    if (!doc["v"].isNull()) {
+      gSettings.volumePct = (uint8_t)constrain((int)(doc["v"] | gSettings.volumePct), 0, 100);
+    }
+    if (!doc["m"].isNull()) {
+      int m = doc["m"] | gSettings.audioMode;
+      if (m >= AUDIO_MODE_VOICE && m <= AUDIO_MODE_MUTE) gSettings.audioMode = (uint8_t)m;
+    }
+    gAudio.applyAudioSettings(gSettings.volumePct, (CharmAudioMode)gSettings.audioMode);
+    gPrefs.saveSettings(gSettings);
+    gAudio.playTone(784, 50);
+    gDirty = true;
+    gLink.sendHello(gHw, gSettings, gRunCount);
+    return;
+  }
+  if (strcmp(t, "bright") == 0) {
+    markActive();
+    gSettings.dimMode = (doc["dim"] | 0) != 0;
+    gUi.setDimMode(gSettings.dimMode);
+    gPrefs.saveSettings(gSettings);
+    gDirty = true;
+    gLink.sendHello(gHw, gSettings, gRunCount);
+    return;
+  }
+  if (strcmp(t, "flip") == 0) {
+    markActive();
+    gSettings.wakeAndFlip = (doc["on"] | 1) != 0;
+    if (!gSettings.wakeAndFlip && gFlipped180) {
+      gFlipped180 = false;
+      gUi.setFlipped180(false);
+    }
+    gPrefs.saveSettings(gSettings);
+    gDirty = true;
+    gLink.sendHello(gHw, gSettings, gRunCount);
     return;
   }
   if (strcmp(t, "rec") == 0) {
@@ -83,56 +206,78 @@ static void applyIncomingJson(const char* raw, size_t len) {
   }
   if (strcmp(t, "run") == 0) {
     markActive();
-    gRun.ordinal = doc["ord"] | gRun.ordinal;
-    strlcpy(gRun.sport, doc["sport"] | "snowboard", sizeof(gRun.sport));
+    CharmRunData next{};
+    next.ordinal = doc["ord"] | activeRun().ordinal;
+    sanitizeAscii(next.sport, sizeof(next.sport), doc["sport"] | "snowboard");
     const char* u = doc["units"] | "metric";
-    gRun.imperial = (strcmp(u, "imperial") == 0);
-    strlcpy(gRun.trail, doc["trail"] | "Last Run", sizeof(gRun.trail));
-    strlcpy(gRun.diff, doc["diff"] | "blue", sizeof(gRun.diff));
-    gRun.topSpeedKmh = doc["spd"] | gRun.topSpeedKmh;
-    gRun.turnCount = doc["turns"] | 0;
-    gRun.toeCount = doc["toe"] | 0;
-    gRun.heelCount = doc["heel"] | 0;
-    gRun.switchCount = doc["sw"] | 0;
-    gRun.dropM = doc["drop"] | 0;
-    gRun.distM = doc["dist"] | 0;
-    gRun.durSec = doc["dur"] | 0;
-    gRun.peakG = doc["g"] | 0.0f;
-    gRun.chatterG = doc["chat"] | 0.0f;
+    next.imperial = (strcmp(u, "imperial") == 0);
+    sanitizeAscii(next.trail, sizeof(next.trail), doc["trail"] | "Last Run");
+    sanitizeAscii(next.diff, sizeof(next.diff), doc["diff"] | "blue");
+
+    next.topSpeedKmh = doc["spd"] | 0.0f;
+    next.avgSpeedKmh = doc["avg"] | 0.0f;
+    next.toeEdgeMedDeg = doc["tem"] | 0.0f;
+    next.heelEdgeMedDeg = doc["hem"] | 0.0f;
+    next.peakEdgeDeg = doc["epk"] | 0.0f;
+    const char* tsrc = doc["tsrc"] | "";
+    next.trackImuFused = (strcmp(tsrc, "gi") == 0);
+
+    next.turnCount = doc["turns"] | 0;
+    next.toeCount = doc["toe"] | 0;
+    next.heelCount = doc["heel"] | 0;
+    next.switchCount = doc["sw"] | 0;
+    next.dropM = doc["drop"] | 0;
+    next.distM = doc["dist"] | 0;
+    next.durSec = doc["dur"] | 0;
+    next.peakG = doc["g"] | 0.0f;
+    next.chatterG = doc["chat"] | 0.0f;
 
     JsonArray trk = doc["trk"].as<JsonArray>();
     if (!trk.isNull() && trk.size() >= 6) {
       uint8_t pts = (uint8_t)min<size_t>(trk.size() / 3, MAX_TRACK_POINTS);
-      gRun.trackLen = pts;
+      next.trackLen = pts;
       for (uint8_t i = 0; i < pts; i++) {
-        gRun.track[i].x = constrain((int)(trk[i * 3] | 500), 0, 1000);
-        gRun.track[i].y = constrain((int)(trk[i * 3 + 1] | 500), 0, 1000);
-        gRun.track[i].speedKmh = constrain((int)(trk[i * 3 + 2] | 0), 0, 200);
+        next.track[i].x = constrain((int)(trk[i * 3] | 500), 0, 1000);
+        next.track[i].y = constrain((int)(trk[i * 3 + 1] | 500), 0, 1000);
+        next.track[i].speedKmh = constrain((int)(trk[i * 3 + 2] | 0), 0, 200);
       }
     }
 
     const char* kinds = doc["kinds"] | "";
     JsonArray loads = doc["loads"].as<JsonArray>();
+    JsonArray durs = doc["durs"].as<JsonArray>();
     if (strlen(kinds) > 0 && !loads.isNull()) {
       size_t n = min<size_t>(min<size_t>(strlen(kinds), loads.size()), MAX_TURN_SAMPLES);
-      gRun.turnLen = (uint8_t)n;
-      memcpy(gRun.turnKinds, kinds, n);
-      gRun.turnKinds[n] = '\0';
+      next.turnLen = (uint8_t)n;
+      memcpy(next.turnKinds, kinds, n);
+      next.turnKinds[n] = '\0';
       for (size_t i = 0; i < n; i++) {
-        gRun.turnLoads10[i] = (uint8_t)constrain((int)(loads[i] | 10), 1, 45);
+        next.turnLoads10[i] = (uint8_t)constrain((int)(loads[i] | 10), 1, 45);
+        if (!durs.isNull() && i < durs.size()) {
+          next.turnDurs10[i] = (uint8_t)constrain((int)(durs[i] | 20), 4, 250);
+        } else {
+          next.turnDurs10[i] = 25;
+        }
       }
     }
 
-    gRun.updatedAtMs = millis();
+    const char* cue = doc["cue"] | "";
+    if (cue[0] != '\0') {
+      sanitizeAscii(next.coachText, sizeof(next.coachText), cue);
+    }
+
+    next.updatedAtMs = millis();
+    gPrefs.upsertRun(next, gRuns, gRunCount, gRunIdx, gHasRealRuns);
+    gCoachScroll = 0;
     gPage = 0;
     gDirty = true;
 
     if ((doc["speak"] | 1) != 0) {
-      gAudio.speakRunReport(gRun);
+      gAudio.speakRunReport(activeRun());
     } else {
       gAudio.playTone(880, 75);
     }
-    gLink.sendHello(gHw);
+    gLink.sendHello(gHw, gSettings, gRunCount);
   }
 }
 
@@ -141,7 +286,7 @@ void setup() {
   Serial.begin(115200);
   delay(250);
 
-  seedTremblantDemoRun(gRun);
+  gPrefs.loadAll(gSettings, gRuns, gRunCount, gRunIdx, gHasRealRuns);
 
   Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN, 400000);
 
@@ -152,8 +297,8 @@ void setup() {
   gHw.pmuOk = gPmu.begin(Wire);
   gPmu.readStatus(gHw.batteryPct, gHw.usbVbus);
 
-  // 2. Display (board-profile QSPI AMOLED with PSRAM Arduino_Canvas)
-  gHw.displayOk = gUi.begin();
+  // 2. Display (board-profile QSPI AMOLED with PSRAM Arduino_Canvas + persisted brightness)
+  gHw.displayOk = gUi.begin(gSettings.dimMode);
 
   // 3. Touch, 6-axis IMU, and physical BOOT button
   gHw.touchOk = gInput.beginTouch(Wire);
@@ -161,7 +306,7 @@ void setup() {
   gInput.beginBootButton();
 
   // 4. Audio Codec (ES8311 on Core 1 I2C, playback task on Core 0 I2S)
-  gHw.audioOk = gAudio.begin();
+  gHw.audioOk = gAudio.begin(gSettings.volumePct, (CharmAudioMode)gSettings.audioMode);
 
   // 5. BLE 5.0 GATT Peripheral + USB Serial link
   gHw.bleOk = gLink.begin(
@@ -169,12 +314,13 @@ void setup() {
       [](const uint8_t* data, size_t len) { gAudio.receiveStreamPacket(data, len); });
 
   gLastActivityMs = millis();
-  gUi.render(gPage, gRun, gRec, gHw, false, 0, gTrackLens, gLiftWakeOn, 0);
+  gUi.render(gPage, activeRun(), gRunIdx, gRunCount, gRec, gHw, gSettings,
+             false, 0, gTrackLens, gCoachScroll, 0);
 
   if (gHw.audioOk) {
     gAudio.playStartupChimeAndGreeting();
   }
-  gLink.sendHello(gHw);
+  gLink.sendHello(gHw, gSettings, gRunCount);
 }
 
 void loop() {
@@ -207,21 +353,40 @@ void loop() {
   // 3. Poll physical BOOT button (glove-friendly: click = next page, 1s hold = speak run)
   uint8_t bootEv = gInput.pollBootButton();
   if (bootEv == 1) {
+    bool wasOff = !gUi.isScreenOn();
     markActive();
-    gPage = (gPage + 1) % 4;
-    gAudio.playTone(660, 28);
-    gDirty = true;
+    if (!wasOff) {
+      gPage = (gPage + 1) % 4;
+      gAudio.playTone(660, 28);
+      gDirty = true;
+    }
   } else if (bootEv == 2) {
     markActive();
-    gAudio.speakRunReport(gRun);
+    gAudio.speakRunReport(activeRun());
     gDirty = true;
   }
 
-  // 4. Poll FT3168 capacitive touch (Core 1 I2C)
-  TouchEvent tev = gInput.pollTouch();
+  // 4. Poll capacitive touch (Core 1 I2C, coordinate-mapped for 180-deg zipper flip)
+  bool wasAsleep = !gUi.isScreenOn();
+  TouchEvent tev = gInput.pollTouch(gFlipped180, gPage == 2);
+  if (wasAsleep && gInput.isTouching()) {
+    markActive();
+    gSwallowWakeTouch = true;
+  }
+  if (!gInput.isTouching()) {
+    if (gSwallowWakeTouch) {
+      gSwallowWakeTouch = false;
+      tev.kind = GESTURE_NONE;
+    }
+    gHoldBeepStep = 0;
+  } else if (gSwallowWakeTouch) {
+    tev.kind = GESTURE_NONE;
+  }
+
   if (tev.kind != GESTURE_NONE) {
     markActive();
   }
+
   if (tev.kind == GESTURE_SWIPE_LEFT) {
     gPage = (gPage + 1) % 4;
     gAudio.playTone(620, 24);
@@ -230,19 +395,52 @@ void loop() {
     gPage = (gPage + 3) % 4;
     gAudio.playTone(540, 24);
     gDirty = true;
+  } else if (tev.kind == GESTURE_SCROLL_Y && gPage == 2 && gUi.layout().hitCoachCard(tev.x, tev.y)) {
+    uint8_t maxOff = currentCoachMaxScroll();
+    if (maxOff > 0) {
+      int nextOff = (int)gCoachScroll + (tev.deltaY < 0 ? 1 : -1);
+      gCoachScroll = (uint8_t)constrain(nextOff, 0, (int)maxOff);
+      gDirty = true;
+    }
   } else if (tev.kind == GESTURE_TAP) {
     const CharmLayout& ui = gUi.layout();
-    if (gPage == 0 && ui.hitSpeakButton(tev.x, tev.y)) {
+    if (gPage == 0 && ui.hitTrailCard(tev.x, tev.y)) {
+      cycleSavedRun();
+    } else if (gPage == 0 && ui.hitSpeakButton(tev.x, tev.y)) {
       if (gAudio.isSpeaking()) gAudio.stopSpeaking();
-      else gAudio.speakRunReport(gRun);
+      else gAudio.speakRunReport(activeRun());
       gDirty = true;
     } else if (gPage == 1 && ui.hitLensToggle(tev.x, tev.y)) {
       gTrackLens = (gTrackLens == LENS_SPEED) ? LENS_POLARITY : LENS_SPEED;
       gAudio.playTone(720, 24);
       gDirty = true;
+    } else if (gPage == 2 && ui.hitCoachCard(tev.x, tev.y)) {
+      uint8_t maxOff = currentCoachMaxScroll();
+      if (maxOff > 0) {
+        gCoachScroll = (gCoachScroll >= maxOff) ? 0 : min<uint8_t>(maxOff, gCoachScroll + 2);
+        gAudio.playTone(680, 22);
+        gDirty = true;
+      }
+    } else if (gPage == 3 && ui.hitVolUp(tev.x, tev.y)) {
+      applyAndSaveVolume(1);
+    } else if (gPage == 3 && ui.hitVolDown(tev.x, tev.y)) {
+      applyAndSaveVolume(-1);
+    } else if (gPage == 3 && ui.hitVolMode(tev.x, tev.y)) {
+      cycleAndSaveAudioMode();
     } else if (gPage == 3 && ui.hitLiftWakeToggle(tev.x, tev.y)) {
-      gLiftWakeOn = !gLiftWakeOn;
-      gAudio.playTone(gLiftWakeOn ? 840 : 480, 35);
+      gSettings.wakeAndFlip = !gSettings.wakeAndFlip;
+      if (!gSettings.wakeAndFlip && gFlipped180) {
+        gFlipped180 = false;
+        gUi.setFlipped180(false);
+      }
+      gPrefs.saveSettings(gSettings);
+      gAudio.playTone(gSettings.wakeAndFlip ? 840 : 480, 35);
+      gDirty = true;
+    } else if (gPage == 3 && ui.hitBrightToggle(tev.x, tev.y)) {
+      gSettings.dimMode = !gSettings.dimMode;
+      gUi.setDimMode(gSettings.dimMode);
+      gPrefs.saveSettings(gSettings);
+      gAudio.playTone(gSettings.dimMode ? 520 : 880, 35);
       gDirty = true;
     }
   } else if (tev.kind == GESTURE_HOLD_TICK && gPage == 3 && gUi.layout().hitHoldRing(tev.x, tev.y)) {
@@ -263,38 +461,49 @@ void loop() {
       gAudio.speakActionClip(V_REC_LIVE);
     } else {
       gLink.sendAction("speak");
-      gAudio.speakRunReport(gRun);
+      gAudio.speakRunReport(activeRun());
     }
     gDirty = true;
   }
-  if (!gInput.isTouching()) {
-    gHoldBeepStep = 0;
+
+  // 5. Poll QMI8658 6-axis IMU (lift-to-wake, double-flick to speak, 180-deg zipper flip)
+  bool lift = false, shake = false, inverted = gFlipped180;
+  gInput.pollImu(gHw.accelX, gHw.accelY, gHw.accelZ, lift, shake, inverted);
+  if (gSettings.wakeAndFlip) {
+    if (lift && !gUi.isScreenOn()) {
+      markActive();
+    }
+    if (shake) {
+      markActive();
+      gAudio.speakRunReport(activeRun());
+      gDirty = true;
+    }
+    if (inverted != gFlipped180 && !gInput.isTouching()) {
+      gFlipped180 = inverted;
+      gUi.setFlipped180(gFlipped180);
+      gDirty = true;
+    }
   }
 
-  // 5. Poll QMI8658 6-axis IMU (lift-to-wake, double-flick to speak, live G-bubble)
-  bool lift = false, shake = false;
-  gInput.pollImu(gHw.accelX, gHw.accelY, gHw.accelZ, lift, shake);
-  if (gLiftWakeOn && lift && !gUi.isScreenOn()) {
-    markActive();
-  }
-  if (gLiftWakeOn && shake) {
-    markActive();
-    gAudio.speakRunReport(gRun);
-    gDirty = true;
+  // 6. Pocket auto-sleep after 30s of inactivity (fresh millis() avoids unsigned underflow after markActive)
+  uint32_t sleepNow = millis();
+  if (gSettings.wakeAndFlip && gUi.isScreenOn() && !gAudio.isSpeaking() && !gInput.isTouching() &&
+      ((int32_t)(sleepNow - gLastActivityMs) >= (int32_t)POCKET_SLEEP_MS)) {
+    gUi.setScreenOn(false);
   }
 
-  // 6. Refresh AMOLED frame smoothly (~20 FPS when animating, immediately on dirty)
-  bool animating = gAudio.isSpeaking() || gPage == 1 || gPage == 3 || gInput.isTouching();
+  // 7. Refresh AMOLED frame smoothly (~18 FPS when animating, immediately on dirty)
+  bool animating = gAudio.isSpeaking() || gPage == 1 || (gPage == 3 && gInput.isTouching());
   uint32_t minInterval = animating ? 55 : 250;
-  if (gUi.isScreenOn() && (gDirty || (animating && now - gLastRenderMs >= minInterval))) {
-    gLastRenderMs = now;
+  if (gUi.isScreenOn() && (gDirty || (animating && sleepNow - gLastRenderMs >= minInterval))) {
+    gLastRenderMs = sleepNow;
     gDirty = false;
-    uint32_t holdMs = (gPage == 3 && gInput.isTouching() &&
+    uint32_t holdMs = (gPage == 3 && gInput.isTouching() && !gSwallowWakeTouch && !gInput.hasScrolled() &&
                        gUi.layout().hitHoldRing(gInput.touchX(), gInput.touchY()))
                           ? gInput.currentHoldMs()
                           : 0;
-    gUi.render(gPage, gRun, gRec, gHw, gAudio.isSpeaking(), gAudio.currentLevel(),
-               gTrackLens, gLiftWakeOn, holdMs);
+    gUi.render(gPage, activeRun(), gRunIdx, gRunCount, gRec, gHw, gSettings,
+               gAudio.isSpeaking(), gAudio.currentLevel(), gTrackLens, gCoachScroll, holdMs);
   }
 
   delay(8);

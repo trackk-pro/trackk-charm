@@ -4,8 +4,22 @@
 #include <stdint.h>
 #include <string.h>
 
-static constexpr size_t MAX_TRACK_POINTS = 32;
+static constexpr size_t MAX_TRACK_POINTS = 64;
 static constexpr size_t MAX_TURN_SAMPLES = 40;
+static constexpr size_t MAX_COACH_TEXT = 288;
+
+enum CharmAudioMode : uint8_t {
+  AUDIO_MODE_VOICE = 0,
+  AUDIO_MODE_CHIME = 1,
+  AUDIO_MODE_MUTE = 2,
+};
+
+struct CharmSettings {
+  uint8_t volumePct = 65;
+  uint8_t audioMode = AUDIO_MODE_VOICE;
+  bool wakeAndFlip = true;
+  bool dimMode = false;
+};
 
 struct SnowTrackPoint {
   uint16_t x;       // 0..1000 normalized
@@ -14,21 +28,27 @@ struct SnowTrackPoint {
 };
 
 struct CharmRunData {
-  uint16_t ordinal = 4;
+  uint16_t ordinal = 5;
   char sport[16] = "snowboard";
   bool imperial = false;
-  char trail[40] = "Flying Mile";
+  char trail[40] = "Catedral 2000";
   char diff[16] = "blue";
-  float topSpeedKmh = 68.4f;
-  uint16_t turnCount = 32;
-  uint16_t toeCount = 16;
-  uint16_t heelCount = 16;
-  uint16_t switchCount = 4;
-  uint16_t dropM = 312;
-  uint16_t distM = 1840;
-  uint16_t durSec = 142;
-  float peakG = 2.1f;
-  float chatterG = 0.18f;
+  float topSpeedKmh = 48.5f;
+  float avgSpeedKmh = 37.6f;
+  float toeEdgeMedDeg = 38.4f;
+  float heelEdgeMedDeg = 31.2f;
+  float peakEdgeDeg = 51.0f;
+  bool trackImuFused = true;
+
+  uint16_t turnCount = 22;
+  uint16_t toeCount = 12;
+  uint16_t heelCount = 10;
+  uint16_t switchCount = 0;
+  uint16_t dropM = 0;
+  uint16_t distM = 366;
+  uint16_t durSec = 35;
+  float peakG = 2.8f;
+  float chatterG = 0.79f;
 
   uint8_t trackLen = 0;
   SnowTrackPoint track[MAX_TRACK_POINTS];
@@ -36,7 +56,9 @@ struct CharmRunData {
   uint8_t turnLen = 0;
   char turnKinds[MAX_TURN_SAMPLES + 1];
   uint8_t turnLoads10[MAX_TURN_SAMPLES]; // G * 10 (e.g. 21 = 2.1 G)
+  uint8_t turnDurs10[MAX_TURN_SAMPLES];  // duration * 10 (e.g. 24 = 2.4 s)
 
+  char coachText[MAX_COACH_TEXT];
   uint32_t updatedAtMs = 0;
 };
 
@@ -78,47 +100,62 @@ struct RunCoachInsight {
   uint8_t voiceStingerId; // maps to VoiceClipId
 };
 
-inline void seedTremblantDemoRun(CharmRunData& r) {
-  r.ordinal = 4;
-  strlcpy(r.sport, "snowboard", sizeof(r.sport));
-  r.imperial = false;
-  strlcpy(r.trail, "Flying Mile", sizeof(r.trail));
-  strlcpy(r.diff, "blue", sizeof(r.diff));
-  r.topSpeedKmh = 68.4f;
-  r.turnCount = 32;
-  r.toeCount = 16;
-  r.heelCount = 16;
-  r.switchCount = 4;
-  r.dropM = 312;
-  r.distM = 1840;
-  r.durSec = 142;
-  r.peakG = 2.1f;
-  r.chatterG = 0.18f;
-
-  // Realistic linked S-turn snow track down Flying Mile (24 normalized points)
-  static const uint16_t kDemoTrk[24][3] = {
-    {520,  30, 22}, {420,  75, 31}, {610, 120, 39}, {360, 170, 46},
-    {660, 220, 52}, {330, 270, 56}, {690, 320, 61}, {310, 375, 65},
-    {710, 430, 68}, {330, 485, 68}, {680, 535, 64}, {360, 585, 60},
-    {650, 635, 58}, {380, 685, 55}, {630, 735, 52}, {410, 780, 48},
-    {600, 825, 45}, {440, 865, 41}, {570, 900, 36}, {480, 930, 30},
-    {530, 955, 24}, {505, 975, 18}, {500, 988, 12}, {500, 995,  6},
-  };
-  r.trackLen = 24;
-  for (uint8_t i = 0; i < r.trackLen; i++) {
-    r.track[i] = {kDemoTrk[i][0], kDemoTrk[i][1], kDemoTrk[i][2]};
+// Sanitize incoming UTF-8 strings into printable ASCII for Arduino_GFX 5x7 CP437 font.
+inline void sanitizeAscii(char* dst, size_t dstCap, const char* src) {
+  if (!dst || dstCap == 0) return;
+  if (!src) {
+    dst[0] = '\0';
+    return;
   }
+  size_t out = 0;
+  const uint8_t* p = (const uint8_t*)src;
+  while (*p && out + 1 < dstCap) {
+    uint8_t c = *p;
+    if (c >= 0x20 && c <= 0x7E) {
+      dst[out++] = (char)c;
+      p++;
+    } else if (c == '\n' || c == '\r' || c == '\t') {
+      dst[out++] = ' ';
+      p++;
+    } else if (c == 0xC2 && p[1] == 0xB0) {
+      // UTF-8 degree sign -> " deg"
+      const char* rep = " deg";
+      for (size_t k = 0; rep[k] && out + 1 < dstCap; k++) dst[out++] = rep[k];
+      p += 2;
+    } else if (c == 0xC2 && p[1] == 0xB7) {
+      // UTF-8 middle dot -> "/"
+      dst[out++] = '/';
+      p += 2;
+    } else if (c == 0xC2 && p[1] == 0xA0) {
+      // UTF-8 NBSP -> space
+      dst[out++] = ' ';
+      p += 2;
+    } else if (c == 0xE2 && p[1] == 0x80 && (p[2] == 0x93 || p[2] == 0x94)) {
+      dst[out++] = '-';
+      p += 3;
+    } else if (c == 0xE2 && p[1] == 0x80 && (p[2] == 0x98 || p[2] == 0x99)) {
+      dst[out++] = '\'';
+      p += 3;
+    } else if ((c & 0xE0) == 0xC0 && p[1]) {
+      p += 2;
+    } else if ((c & 0xF0) == 0xE0 && p[1] && p[2]) {
+      p += 3;
+    } else if ((c & 0xF8) == 0xF0 && p[1] && p[2] && p[3]) {
+      p += 4;
+    } else {
+      p++;
+    }
+  }
+  dst[out] = '\0';
+}
 
-  // 28 alternating toe/heel turns with realistic mid-run carve peak + 4 switch turns
-  const char* kinds = "THTHTHTHTHTHTHTHTHTHthTHTHTH";
-  static const uint8_t kLoads[28] = {
-    11, 12, 14, 13, 16, 15, 18, 17, 20, 19, 21, 20, 19, 18,
-    18, 17, 17, 16, 16, 15, 13, 12, 16, 15, 15, 14, 12, 10
-  };
-  r.turnLen = 28;
-  strlcpy(r.turnKinds, kinds, sizeof(r.turnKinds));
-  memcpy(r.turnLoads10, kLoads, r.turnLen);
-  r.updatedAtMs = millis();
+inline float effectiveAvgSpeedKmh(const CharmRunData& r) {
+  if (r.avgSpeedKmh > 0.5f) return r.avgSpeedKmh;
+  if (r.distM > 20 && r.durSec > 2) {
+    float computed = ((float)r.distM / (float)r.durSec) * 3.6f;
+    return fminf(computed, r.topSpeedKmh);
+  }
+  return r.topSpeedKmh * 0.65f;
 }
 
 inline RunCoachInsight analyzeRunCoaching(const CharmRunData& r, uint8_t idMach, uint8_t idLocked,
@@ -156,4 +193,162 @@ inline RunCoachInsight analyzeRunCoaching(const CharmRunData& r, uint8_t idMach,
     return {toeAvg, heelAvg, sym, "LOCKED IN ON EDGE", "Balanced toe & heel carve pressure", idLocked};
   }
   return {toeAvg, heelAvg, sym, "SMOOTH RHYTHM", "Consistent linked turns down the fall line", idSmooth};
+}
+
+inline void buildDefaultCoachText(const CharmRunData& r, const RunCoachInsight& insight,
+                                  char* out, size_t outCap) {
+  if (r.coachText[0] != '\0') {
+    strlcpy(out, r.coachText, outCap);
+    return;
+  }
+  float spd = r.imperial ? (r.topSpeedKmh * 0.621371f) : r.topSpeedKmh;
+  float avg = r.imperial ? (effectiveAvgSpeedKmh(r) * 0.621371f) : effectiveAvgSpeedKmh(r);
+  const char* unit = r.imperial ? "mph" : "km/h";
+  if (r.toeEdgeMedDeg > 0.5f || r.heelEdgeMedDeg > 0.5f) {
+    snprintf(
+        out, outCap,
+        "%s. Top %.1f %s, avg %.1f %s. Toe med %.0f deg vs Heel %.0f deg (peak %.0f deg). %s.",
+        insight.headline, spd, unit, avg, unit,
+        r.toeEdgeMedDeg, r.heelEdgeMedDeg, r.peakEdgeDeg, insight.detail);
+  } else {
+    snprintf(
+        out, outCap,
+        "%s. Top %.1f %s, avg %.1f %s over %u s. %s.",
+        insight.headline, spd, unit, avg, unit, r.durSec, insight.detail);
+  }
+}
+
+inline void seedCatedralDemoRun(CharmRunData& r) {
+  memset(&r, 0, sizeof(r));
+  r.ordinal = 5;
+  strlcpy(r.sport, "snowboard", sizeof(r.sport));
+  r.imperial = false;
+  strlcpy(r.trail, "Catedral 2000", sizeof(r.trail));
+  strlcpy(r.diff, "blue", sizeof(r.diff));
+  r.topSpeedKmh = 48.5f;
+  r.avgSpeedKmh = 37.6f;
+  r.toeEdgeMedDeg = 38.4f;
+  r.heelEdgeMedDeg = 31.2f;
+  r.peakEdgeDeg = 51.0f;
+  r.trackImuFused = true;
+  r.turnCount = 22;
+  r.toeCount = 12;
+  r.heelCount = 10;
+  r.switchCount = 0;
+  r.dropM = 0;
+  r.distM = 366;
+  r.durSec = 35;
+  r.peakG = 2.8f;
+  r.chatterG = 0.79f;
+
+  const char* kinds = "TTHTHTHTHTHTHTHTHTHTHT";
+  static const uint8_t kLoads[22] = {
+      13, 22, 18, 18, 21, 20, 16, 16, 20, 16, 24,
+      15, 20, 18, 24, 18, 28, 22, 27, 24, 27, 16};
+  static const uint8_t kDurs[22] = {
+      14, 18, 15, 17, 22, 16, 13, 15, 19, 14, 24,
+      14, 18, 16, 23, 15, 27, 19, 25, 20, 24, 13};
+  r.turnLen = 22;
+  strlcpy(r.turnKinds, kinds, sizeof(r.turnKinds));
+  memcpy(r.turnLoads10, kLoads, r.turnLen);
+  memcpy(r.turnDurs10, kDurs, r.turnLen);
+
+  // Synthesize 56 corridor-detrended + IMU-fused S-turn track points matching the 22 real turns.
+  uint32_t totalDur = 0;
+  for (uint8_t i = 0; i < r.turnLen; i++) totalDur += kDurs[i];
+  r.trackLen = 56;
+  for (uint8_t i = 0; i < r.trackLen; i++) {
+    float u = (float)i / (float)(r.trackLen - 1);
+    float target = u * totalDur;
+    uint32_t acc = 0;
+    uint8_t ti = 0;
+    for (uint8_t k = 0; k < r.turnLen; k++) {
+      if (acc + kDurs[k] >= target || k == r.turnLen - 1) {
+        ti = k;
+        break;
+      }
+      acc += kDurs[k];
+    }
+    float phase = constrain((target - acc) / (float)max<uint8_t>(1, kDurs[ti]), 0.0f, 1.0f);
+    float sign = (kinds[ti] == 'T') ? 1.0f : -1.0f;
+    float gNorm = constrain(kLoads[ti] / 20.0f, 0.55f, 1.25f);
+    float macroX = -65.0f * sinf(u * (float)M_PI);
+    float x = constrain(500.0f + macroX + sinf(phase * (float)M_PI) * sign * 245.0f * gNorm, 110.0f, 890.0f);
+    float y = 20.0f + u * 960.0f;
+    float spd = 22.0f + sinf(u * (float)M_PI * 0.85f) * 26.5f;
+    r.track[i] = {(uint16_t)lroundf(x), (uint16_t)lroundf(y), (uint16_t)lroundf(spd)};
+  }
+
+  strlcpy(
+      r.coachText,
+      "Run 5 on Catedral 2000: 35s, avg 37.6 km/h, top 48.5 km/h. Toe med 38 deg vs Heel 31 deg (peak 51 deg), chatter 0.79G firm snow. Heel turns ran narrower than toe. Sink hips earlier and stack pressure on the heel edge.",
+      sizeof(r.coachText));
+  r.updatedAtMs = millis();
+}
+
+inline void seedTremblantDemoRun(CharmRunData& r) {
+  memset(&r, 0, sizeof(r));
+  r.ordinal = 4;
+  strlcpy(r.sport, "snowboard", sizeof(r.sport));
+  r.imperial = false;
+  strlcpy(r.trail, "Flying Mile", sizeof(r.trail));
+  strlcpy(r.diff, "blue", sizeof(r.diff));
+  r.topSpeedKmh = 68.4f;
+  r.avgSpeedKmh = 46.6f;
+  r.toeEdgeMedDeg = 41.5f;
+  r.heelEdgeMedDeg = 39.8f;
+  r.peakEdgeDeg = 56.0f;
+  r.trackImuFused = true;
+  r.turnCount = 28;
+  r.toeCount = 14;
+  r.heelCount = 14;
+  r.switchCount = 2;
+  r.dropM = 312;
+  r.distM = 1840;
+  r.durSec = 142;
+  r.peakG = 2.1f;
+  r.chatterG = 0.18f;
+
+  const char* kinds = "THTHTHTHTHTHTHTHTHTHthTHTHTH";
+  static const uint8_t kLoads[28] = {
+      11, 12, 14, 13, 16, 15, 18, 17, 20, 19, 21, 20, 19, 18,
+      18, 17, 17, 16, 16, 15, 13, 12, 16, 15, 15, 14, 12, 10};
+  static const uint8_t kDurs[28] = {
+      26, 28, 31, 29, 34, 32, 38, 36, 41, 39, 44, 40, 35, 34,
+      32, 31, 29, 28, 26, 24, 20, 19, 31, 30, 27, 25, 22, 18};
+  r.turnLen = 28;
+  strlcpy(r.turnKinds, kinds, sizeof(r.turnKinds));
+  memcpy(r.turnLoads10, kLoads, r.turnLen);
+  memcpy(r.turnDurs10, kDurs, r.turnLen);
+
+  uint32_t totalDur = 0;
+  for (uint8_t i = 0; i < r.turnLen; i++) totalDur += kDurs[i];
+  r.trackLen = 60;
+  for (uint8_t i = 0; i < r.trackLen; i++) {
+    float u = (float)i / (float)(r.trackLen - 1);
+    float target = u * totalDur;
+    uint32_t acc = 0;
+    uint8_t ti = 0;
+    for (uint8_t k = 0; k < r.turnLen; k++) {
+      if (acc + kDurs[k] >= target || k == r.turnLen - 1) {
+        ti = k;
+        break;
+      }
+      acc += kDurs[k];
+    }
+    float phase = constrain((target - acc) / (float)max<uint8_t>(1, kDurs[ti]), 0.0f, 1.0f);
+    char ck = kinds[ti];
+    float sign = (ck == 'T' || ck == 't') ? 1.0f : -1.0f;
+    float gNorm = constrain(kLoads[ti] / 18.0f, 0.55f, 1.25f);
+    float x = constrain(500.0f + sinf(phase * (float)M_PI) * sign * 240.0f * gNorm, 110.0f, 890.0f);
+    float y = 20.0f + u * 960.0f;
+    float spd = 22.0f + sinf(u * (float)M_PI) * 46.4f;
+    r.track[i] = {(uint16_t)lroundf(x), (uint16_t)lroundf(y), (uint16_t)lroundf(spd)};
+  }
+
+  strlcpy(
+      r.coachText,
+      "Run 4 on Flying Mile: 2m 22s, 312 m vert, avg 46.6 km/h, top 68.4 km/h. Toe med 42 deg vs Heel 40 deg (peak 56 deg) on smooth 0.18G snow. Mach Chicken pace with 95% symmetry. Hold front-knee flexion on the switch pair.",
+      sizeof(r.coachText));
+  r.updatedAtMs = millis();
 }
