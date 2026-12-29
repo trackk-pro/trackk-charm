@@ -86,10 +86,28 @@ struct CharmHwStatus {
   bool bleConnected = false;
   int batteryPct = 100;
   bool usbVbus = true;
+  bool battConnected = false;
+  bool charging = false;
+  uint8_t chargerStatus = 5; // 0=tri, 1=pre, 2=cc, 3=cv, 4=done, 5=stop
+  uint16_t battMv = 0;
+  uint16_t vbusMv = 0;
+  uint16_t sysMv = 0;
+  uint16_t ichgMa = 0;
   float accelX = 0.0f;
   float accelY = 0.0f;
   float accelZ = 1.0f;
 };
+
+inline const char* chargerStatusLabel(uint8_t st) {
+  switch (st) {
+    case 0: return "tri";
+    case 1: return "pre";
+    case 2: return "cc";
+    case 3: return "cv";
+    case 4: return "done";
+    default: return "stop";
+  }
+}
 
 struct RunCoachInsight {
   float toeAvgG;

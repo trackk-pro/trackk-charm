@@ -18,7 +18,7 @@ class CharmBleUsbLink {
 
     NimBLEDevice::init(CHARM_DEVICE_NAME);
     NimBLEDevice::setMTU(247);
-    NimBLEDevice::setPower(ESP_PWR_LVL_P9);
+    NimBLEDevice::setPower(ESP_PWR_LVL_P3);
 
     server_ = NimBLEDevice::createServer();
     server_->setCallbacks(new ServerCallbacks(*this));
@@ -51,6 +51,8 @@ class CharmBleUsbLink {
     NimBLEAdvertisementData scanResp;
     scanResp.setName(CHARM_DEVICE_NAME);
     adv->setScanResponseData(scanResp);
+    adv->setMinInterval(160); // 100 ms
+    adv->setMaxInterval(320); // 200 ms
     adv->start();
 
     bleOk_ = true;
@@ -96,6 +98,23 @@ class CharmBleUsbLink {
     sendJson(out);
   }
 
+  void sendPmuStatus(const CharmHwStatus& hw) {
+    JsonDocument doc;
+    doc["t"] = "pmu";
+    doc["bat"] = hw.batteryPct;
+    doc["conn"] = hw.battConnected ? 1 : 0;
+    doc["usb"] = hw.usbVbus ? 1 : 0;
+    doc["chg"] = hw.charging ? 1 : 0;
+    doc["st"] = chargerStatusLabel(hw.chargerStatus);
+    doc["vbat"] = hw.battMv;
+    doc["vbus"] = hw.vbusMv;
+    doc["vsys"] = hw.sysMv;
+    doc["ichg"] = hw.ichgMa;
+    String out;
+    serializeJson(doc, out);
+    sendJson(out);
+  }
+
   void sendAction(const char* cmd) {
     JsonDocument doc;
     doc["t"] = "act";
@@ -132,6 +151,15 @@ class CharmBleUsbLink {
     }
     if (pending.length() > 0 && onJson_) {
       onJson_(pending.c_str(), pending.length());
+    }
+
+    uint32_t now = millis();
+    if (bleOk_ && !connected_ && (uint32_t)(now - lastAdvCheckMs_) >= 5000U) {
+      lastAdvCheckMs_ = now;
+      NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+      if (adv && !adv->isAdvertising()) {
+        adv->start();
+      }
     }
   }
 
@@ -239,4 +267,5 @@ class CharmBleUsbLink {
   volatile bool bleMsgReady_ = false;
   volatile bool connected_ = false;
   bool bleOk_ = false;
+  uint32_t lastAdvCheckMs_ = 0;
 };

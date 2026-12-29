@@ -214,7 +214,7 @@
   <header>
     <h1>8791 · The Charm v0.3 Preview · 2026-12-28 07:10</h1>
     <div class="hdr-right">
-      <span class="badge" id="buildBadge">v0.3.0 Interactive Mockup + Live Studio</span>
+      <span class="badge" id="buildBadge">v0.3.2 Interactive Mockup + Live Studio</span>
       <span class="badge warn" id="usbStatus">Device: Checking USB &amp; BLE...</span>
     </div>
   </header>
@@ -443,7 +443,7 @@
     let wakeAndFlip = true;
     let dimMode = false;
     let flipped180 = false;
-    let lastHw = { bat: 96, usb: 1, link: 0, fw: '0.3.0' };
+    let lastHw = { bat: 96, usb: 1, link: 0, fw: '0.3.2' };
     let usbConnected = false;
     let retryTimer = null;
 
@@ -859,7 +859,7 @@
         // Footer credit + NVS saved runs count
         rr(ctx, 24, 382, 362, 84, 18, '#192335', '#2d3e58');
         ctx.fillStyle = '#10d694'; ctx.font = '800 15px system-ui';
-        ctx.fillText(`CHARM v0.3.0   SAVED ${PRESET_ORDER.length}/5 RUNS`, 40, 412);
+        ctx.fillText(`CHARM v0.3.2   SAVED ${PRESET_ORDER.length}/5 RUNS`, 40, 412);
         ctx.fillStyle = '#94a3b8'; ctx.font = '600 13.5px system-ui';
         ctx.fillText("Thx Paul O'Brien / MoDaCo  (NVS + Auto-Sleep)", 40, 444);
       }

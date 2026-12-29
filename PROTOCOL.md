@@ -1,6 +1,6 @@
-# Trackk Charm BLE Protocol Specification (`v1` / Firmware `0.3.0`)
+# Trackk Charm BLE Protocol Specification (`v1` / Firmware `0.3.2`)
 
-The Trackk Charm protocol is open and hardware-agnostic. Any wearable, dev board, e-ink display, speaker badge, or smartwatch that exposes this BLE GATT service works directly with Trackk's mobile app companion module, regardless of screen size, shape, or MCU. All `v0.3.0` fields are additive and optional so `v0.2.0` senders and third-party devices remain fully compatible.
+The Trackk Charm protocol is open and hardware-agnostic. Any wearable, dev board, e-ink display, speaker badge, or smartwatch that exposes this BLE GATT service works directly with Trackk's mobile app companion module, regardless of screen size, shape, or MCU. All `v0.3.x` fields are additive and optional so `v0.2.0` senders and third-party devices remain fully compatible.
 
 ## 1. BLE GATT Service & Advertising
 
@@ -104,6 +104,8 @@ Devices with a speaker may accept raw `16 kHz` mono 4-bit IMA-ADPCM clips stream
 { "t": "mute" }
 { "t": "page", "p": 0 }
 { "t": "ping" }
+{ "t": "pmu" }
+{ "t": "pmu_reset_gauge" }
 { "t": "run_next" }
 { "t": "vol", "v": 65, "m": 0 }
 { "t": "bright", "dim": 1 }
@@ -119,7 +121,7 @@ Devices with a speaker may accept raw `16 kHz` mono 4-bit IMA-ADPCM clips stream
 ```json
 {
   "t": "hello",
-  "fw": "0.3.0",
+  "fw": "0.3.2",
   "name": "Trackk Charm",
   "board": "waveshare-s3-amoled-206",
   "shape": "rect",
@@ -142,7 +144,28 @@ Devices with a speaker may accept raw `16 kHz` mono 4-bit IMA-ADPCM clips stream
 }
 ```
 
-`board`, `shape` (`"rect"` | `"round"` | `"headless"`), `w`, `h`, `vol`, `amode`, `dim`, `wake`, and `runs` are optional capability fields so third-party builds can advertise their hardware cleanly.
+`board`, `shape` (`"rect"` | `"round"` | `"headless"`), `w`, `h`, `vol`, `amode`, `dim`, `wake`, and `runs` are optional capability fields so third-party builds can advertise their hardware cleanly. `hello` is kept `<= 241` bytes so single-frame BLE GATT notifications fit inside a 247-byte ATT MTU (`244` bytes payload).
+
+### `pmu` (Live PMU & LiPo charger diagnostics, `v0.3.2`)
+
+Emitted on boot and in response to `{ "t": "pmu" }` or `{ "t": "pmu_reset_gauge" }`:
+
+```json
+{
+  "t": "pmu",
+  "bat": 21,
+  "conn": 1,
+  "usb": 1,
+  "chg": 1,
+  "st": "cc",
+  "vbat": 3894,
+  "vbus": 5204,
+  "vsys": 4130,
+  "ichg": 300
+}
+```
+
+`st` is the AXP2101 charger state (`"tri"`, `"pre"`, `"cc"`, `"cv"`, `"done"`, `"stop"`). Voltages are in millivolts (`mV`); `ichg` is the configured constant-current target in milliamps (`mA`).
 
 ### `act` (Glove remote action)
 

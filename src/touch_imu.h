@@ -6,6 +6,9 @@
 
 #if CHARM_TOUCH_DRIVER == CHARM_TOUCH_CST9217
 #include <touch/TouchDrvCST92xx.h>
+#elif TOUCH_INT_PIN >= 0
+static volatile bool sFtTouchIrq = false;
+static void IRAM_ATTR onFtTouchIrq() { sFtTouchIrq = true; }
 #endif
 
 enum TouchGestureKind : uint8_t {
@@ -49,6 +52,8 @@ class CharmTouchImu {
 #endif
 #if TOUCH_INT_PIN >= 0
     pinMode(TOUCH_INT_PIN, INPUT_PULLUP);
+    sFtTouchIrq = false;
+    attachInterrupt(digitalPinToInterrupt(TOUCH_INT_PIN), onFtTouchIrq, FALLING);
 #endif
     // Put FT3168 into active mode (reg 0xA5 = 0x00)
     wire_->beginTransmission(TOUCH_I2C_ADDR);
@@ -69,12 +74,8 @@ class CharmTouchImu {
         SensorQMI8658::ACC_RANGE_4G,
         SensorQMI8658::ACC_ODR_125Hz,
         SensorQMI8658::LPF_MODE_0);
-    qmi_.configGyroscope(
-        SensorQMI8658::GYR_RANGE_512DPS,
-        SensorQMI8658::GYR_ODR_112_1Hz,
-        SensorQMI8658::LPF_MODE_3);
     qmi_.enableAccelerometer();
-    qmi_.enableGyroscope();
+    qmi_.disableGyroscope();
     imuOk_ = true;
     return true;
   }
@@ -115,18 +116,36 @@ class CharmTouchImu {
       y = constrain(ty[0], 0, LCD_HEIGHT - 1);
     }
 #else
-    uint8_t buf[5] = {0};
-    if (!readFt3168(0x02, buf, 5)) {
-      delay(2);
-      if (!readFt3168(0x02, buf, 5)) return ev;
+#if TOUCH_INT_PIN >= 0
+    bool irqActive = sFtTouchIrq || (digitalRead(TOUCH_INT_PIN) == LOW);
+    if (!down_ && !irqActive) {
+      return ev;
     }
-    uint8_t fingers = buf[0] & 0x0F;
-    if (fingers > 0 && fingers <= 2) {
-      pressed = true;
-      x = ((int16_t)(buf[1] & 0x0F) << 8) | buf[2];
-      y = ((int16_t)(buf[3] & 0x0F) << 8) | buf[4];
-      x = constrain(x, 0, LCD_WIDTH - 1);
-      y = constrain(y, 0, LCD_HEIGHT - 1);
+    sFtTouchIrq = false;
+#endif
+    uint8_t buf[5] = {0};
+    bool readOk = readFt3168(0x02, buf, 5);
+    if (!readOk) {
+      delay(2);
+      readOk = readFt3168(0x02, buf, 5);
+    }
+    if (!readOk) {
+      if (down_ && ++touchMissCount_ >= 3) {
+        touchMissCount_ = 0;
+        pressed = false;
+      } else {
+        return ev;
+      }
+    } else {
+      touchMissCount_ = 0;
+      uint8_t fingers = buf[0] & 0x0F;
+      if (fingers > 0 && fingers <= 2) {
+        pressed = true;
+        x = ((int16_t)(buf[1] & 0x0F) << 8) | buf[2];
+        y = ((int16_t)(buf[3] & 0x0F) << 8) | buf[4];
+        x = constrain(x, 0, LCD_WIDTH - 1);
+        y = constrain(y, 0, LCD_HEIGHT - 1);
+      }
     }
 #endif
 
@@ -302,6 +321,7 @@ class CharmTouchImu {
   SensorQMI8658 qmi_;
   bool touchOk_ = false;
   bool imuOk_ = false;
+  uint8_t touchMissCount_ = 0;
   uint32_t lastTouchPollMs_ = 0;
   uint32_t lastImuPollMs_ = 0;
 

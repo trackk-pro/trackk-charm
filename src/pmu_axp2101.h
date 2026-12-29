@@ -4,6 +4,7 @@
 #include <Wire.h>
 #include <XPowersLib.h>
 #include "charm_config.h"
+#include "charm_state.h"
 
 class CharmPmu {
  public:
@@ -52,13 +53,37 @@ class CharmPmu {
     pmu_.setBLDO2Voltage(2800);
     pmu_.enableBLDO2();
 
+    // Explicitly configure AXP2101 LiPo charger (safe 300 mA CC for ~450 mAh watch cell, 4.2 V CV).
+    pmu_.disableTSPinMeasure();
+    pmu_.setVbusVoltageLimit(XPOWERS_AXP2101_VBUS_VOL_LIM_4V36);
+    pmu_.setVbusCurrentLimit(XPOWERS_AXP2101_VBUS_CUR_LIM_900MA);
+    pmu_.setSysPowerDownVoltage(2800);
+    pmu_.setPrechargeCurr(XPOWERS_AXP2101_PRECHARGE_50MA);
+    pmu_.setChargerConstantCurr(XPOWERS_AXP2101_CHG_CUR_300MA);
+    pmu_.setChargerTerminationCurr(XPOWERS_AXP2101_CHG_ITERM_25MA);
+    pmu_.enableChargerTerminationLimit();
+    pmu_.setChargeTargetVoltage(XPOWERS_AXP2101_CHG_VOL_4V2);
+    pmu_.enableCellbatteryCharge();
+    pmu_.setChargingLedMode(XPOWERS_CHG_LED_CTRL_CHG);
+    pmu_.fuelGaugeControl(true, true);
+    pmu_.setLowBatWarnThreshold(10);
+    pmu_.setLowBatShutdownThreshold(5);
+
+    // Single click wakes from cold off (128ms), 2.5s hold triggers soft power-off,
+    // 6s hold stays as hardware emergency cutoff.
+    pmu_.setPowerKeyPressOnTime(XPOWERS_POWERON_128MS);
+    pmu_.setPowerKeyPressOffTime(XPOWERS_POWEROFF_6S);
+    pmu_.setIrqLevelTime(XPOWERS_AXP2101_PRESSOFF_2S5);
+    pmu_.setLongPressPowerOFF();
+    pmu_.enableLongPressShutdown();
+
     pmu_.enableBattDetection();
     pmu_.enableVbusVoltageMeasure();
     pmu_.enableBattVoltageMeasure();
     pmu_.enableSystemVoltageMeasure();
 
     pmu_.disableIRQ(XPOWERS_AXP2101_ALL_IRQ);
-    pmu_.enableIRQ(XPOWERS_AXP2101_PKEY_SHORT_IRQ);
+    pmu_.enableIRQ(XPOWERS_AXP2101_PKEY_SHORT_IRQ | XPOWERS_AXP2101_PKEY_LONG_IRQ);
     pmu_.clearIrqStatus();
 
     delay(30);
@@ -68,28 +93,56 @@ class CharmPmu {
 
   bool isOk() const { return ok_; }
 
-  bool pollPowerKeyShortPress() {
-    if (!ok_) return false;
-    pmu_.getIrqStatus();
-    if (pmu_.isPekeyShortPressIrq()) {
-      pmu_.clearIrqStatus();
-      return true;
-    }
-    return false;
+  void pollPowerKey(bool& shortPress, bool& longPress) {
+    shortPress = false;
+    longPress = false;
+    if (!ok_) return;
+    uint32_t st = pmu_.getIrqStatus();
+    if (st == 0) return;
+    shortPress = pmu_.isPekeyShortPressIrq();
+    longPress = pmu_.isPekeyLongPressIrq();
+    pmu_.clearIrqStatus();
   }
 
-  void readStatus(int& batteryPct, bool& usbVbus) {
+  void powerOff() {
+    if (ok_) pmu_.shutdown();
+  }
+
+  void resetFuelGauge() {
+    if (ok_) pmu_.resetGauge();
+  }
+
+  void readStatus(CharmHwStatus& hw) {
     if (!ok_) {
-      batteryPct = 100;
-      usbVbus = true;
+      hw.batteryPct = 100;
+      hw.usbVbus = true;
+      hw.battConnected = false;
+      hw.charging = false;
+      hw.chargerStatus = XPOWERS_AXP2101_CHG_STOP_STATE;
+      hw.battMv = 0;
+      hw.vbusMv = 0;
+      hw.sysMv = 0;
+      hw.ichgMa = 0;
       return;
     }
-    usbVbus = pmu_.isVbusIn();
-    if (pmu_.isBatteryConnect()) {
+    hw.usbVbus = pmu_.isVbusIn();
+    hw.battConnected = pmu_.isBatteryConnect();
+    hw.charging = pmu_.isCharging();
+    hw.chargerStatus = (uint8_t)pmu_.getChargerStatus();
+    hw.battMv = hw.battConnected ? pmu_.getBattVoltage() : 0;
+    hw.vbusMv = hw.usbVbus ? pmu_.getVbusVoltage() : 0;
+    hw.sysMv = pmu_.getSystemVoltage();
+    static const uint16_t kIchgTable[17] = {
+        0, 0, 0, 0, 100, 125, 150, 175, 200, 300, 400, 500, 600, 700, 800, 900, 1000};
+    uint8_t idx = pmu_.getChargerConstantCurr();
+    hw.ichgMa = (idx < 17) ? kIchgTable[idx] : 0;
+    if (hw.battConnected) {
       int pct = pmu_.getBatteryPercent();
-      batteryPct = constrain(pct, 0, 100);
+      if (pct >= 0) {
+        hw.batteryPct = constrain(pct, 0, 100);
+      }
     } else {
-      batteryPct = 100;
+      hw.batteryPct = 100;
     }
   }
 

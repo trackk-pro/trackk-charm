@@ -11,10 +11,15 @@
 #include "pmu_axp2101.h"
 #include "touch_imu.h"
 
-// Trackk "The Charm" v0.3.0 hardware-agnostic ESP32-S3 AMOLED firmware.
+// Trackk "The Charm" v0.3.2 hardware-agnostic ESP32-S3 AMOLED firmware.
 // Inspired by Paul O'Brien (@paulobrien / MoDaCo) and his Waveshare Muse Gadget work.
 
-static constexpr uint32_t POCKET_SLEEP_MS = 30000;
+static constexpr uint32_t POCKET_SLEEP_BAT_MS = 30000;
+static constexpr uint32_t POCKET_SLEEP_USB_MS = 60000;
+static constexpr uint32_t AUTO_OFF_UNLINKED_MS = 30UL * 60UL * 1000UL;
+static constexpr uint16_t LOW_BAT_SHUTDOWN_MV = 3400;
+static constexpr int LOW_BAT_SHUTDOWN_PCT = 4;
+static constexpr uint8_t LOW_BAT_STRIKES_REQUIRED = 3;
 static constexpr uint8_t kVolSteps[5] = {0, 35, 55, 75, 95};
 
 static CharmPmu gPmu;
@@ -40,8 +45,10 @@ static bool gFlipped180 = false;
 static bool gSwallowWakeTouch = false;
 
 static uint32_t gLastActivityMs = 0;
+static uint32_t gLastKeepaliveMs = 0;
 static uint32_t gLastRenderMs = 0;
 static uint32_t gLastPmuMs = 0;
+static uint8_t gLowBatStrikes = 0;
 static uint8_t gHoldBeepStep = 0;
 static bool gDirty = true;
 
@@ -62,10 +69,22 @@ static uint8_t currentCoachMaxScroll() {
 
 static void markActive() {
   gLastActivityMs = millis();
+  gLastKeepaliveMs = gLastActivityMs;
   if (!gUi.isScreenOn()) {
     gUi.setScreenOn(true);
     gDirty = true;
   }
+}
+
+static void shutdownWithSplash(const char* title, const char* sub, uint16_t borderCol) {
+  gAudio.stopSpeaking();
+  gAudio.playTone(659, 80);
+  gAudio.playTone(440, 120);
+  gUi.showShutdownSplash(title, sub, borderCol);
+  delay(700);
+  gUi.setScreenOn(false);
+  delay(80);
+  gPmu.powerOff();
 }
 
 static void applyAndSaveVolume(int dir) {
@@ -74,7 +93,7 @@ static void applyAndSaveVolume(int dir) {
     if (gSettings.audioMode == AUDIO_MODE_MUTE) {
       gSettings.audioMode = AUDIO_MODE_VOICE;
     }
-    nextVol = kVolSteps[4];
+    nextVol = (gSettings.volumePct >= kVolSteps[4]) ? gSettings.volumePct : kVolSteps[4];
     for (int i = 0; i < 5; i++) {
       if (kVolSteps[i] > gSettings.volumePct) {
         nextVol = kVolSteps[i];
@@ -127,9 +146,21 @@ static void applyIncomingJson(const char* raw, size_t len) {
 
   const char* t = doc["t"] | "";
   if (strcmp(t, "ping") == 0) {
-    gPmu.readStatus(gHw.batteryPct, gHw.usbVbus);
+    gPmu.readStatus(gHw);
     gHw.bleConnected = gLink.isConnected();
     gLink.sendHello(gHw, gSettings, gRunCount);
+    return;
+  }
+  if (strcmp(t, "pmu") == 0) {
+    gPmu.readStatus(gHw);
+    gLink.sendPmuStatus(gHw);
+    return;
+  }
+  if (strcmp(t, "pmu_reset_gauge") == 0) {
+    gPmu.resetFuelGauge();
+    delay(150);
+    gPmu.readStatus(gHw);
+    gLink.sendPmuStatus(gHw);
     return;
   }
   if (strcmp(t, "say") == 0) {
@@ -295,7 +326,7 @@ void setup() {
   CharmPmu::resetTca9554(Wire);
 #endif
   gHw.pmuOk = gPmu.begin(Wire);
-  gPmu.readStatus(gHw.batteryPct, gHw.usbVbus);
+  gPmu.readStatus(gHw);
 
   // 2. Display (board-profile QSPI AMOLED with PSRAM Arduino_Canvas + persisted brightness)
   gHw.displayOk = gUi.begin(gSettings.dimMode);
@@ -314,6 +345,7 @@ void setup() {
       [](const uint8_t* data, size_t len) { gAudio.receiveStreamPacket(data, len); });
 
   gLastActivityMs = millis();
+  gLastKeepaliveMs = gLastActivityMs;
   gUi.render(gPage, activeRun(), gRunIdx, gRunCount, gRec, gHw, gSettings,
              false, 0, gTrackLens, gCoachScroll, 0);
 
@@ -321,6 +353,7 @@ void setup() {
     gAudio.playStartupChimeAndGreeting();
   }
   gLink.sendHello(gHw, gSettings, gRunCount);
+  gLink.sendPmuStatus(gHw);
 }
 
 void loop() {
@@ -331,14 +364,26 @@ void loop() {
   bool conn = gLink.isConnected();
   if (conn != gHw.bleConnected) {
     gHw.bleConnected = conn;
+    if (!conn && gRec.status != REC_IDLE) {
+      gRec.status = REC_IDLE;
+      gRec.canEndRun = false;
+    }
     gDirty = true;
   }
 
   // 2. Poll AXP2101 PWR key + periodic battery telemetry (Core 1 I2C)
-  if (gPmu.pollPowerKeyShortPress()) {
+  if (gHw.usbVbus || gHw.bleConnected || gRec.status != REC_IDLE || gAudio.isSpeaking()) {
+    gLastKeepaliveMs = now;
+  }
+  bool pwrShort = false, pwrLong = false;
+  gPmu.pollPowerKey(pwrShort, pwrLong);
+  if (pwrLong) {
+    shutdownWithSplash("POWER OFF", "Click PWR to wake", COL_RED);
+  } else if (pwrShort) {
     gUi.setScreenOn(!gUi.isScreenOn());
     if (gUi.isScreenOn()) {
       gLastActivityMs = now;
+      gLastKeepaliveMs = now;
       gDirty = true;
     }
   }
@@ -346,8 +391,26 @@ void loop() {
     gLastPmuMs = now;
     int oldBat = gHw.batteryPct;
     bool oldUsb = gHw.usbVbus;
-    gPmu.readStatus(gHw.batteryPct, gHw.usbVbus);
-    if (oldBat != gHw.batteryPct || oldUsb != gHw.usbVbus) gDirty = true;
+    bool oldChg = gHw.charging;
+    uint8_t oldSt = gHw.chargerStatus;
+    uint16_t oldMvBucket = gHw.battMv / 20;
+    gPmu.readStatus(gHw);
+    if (oldBat != gHw.batteryPct || oldUsb != gHw.usbVbus ||
+        oldChg != gHw.charging || oldSt != gHw.chargerStatus ||
+        oldMvBucket != gHw.battMv / 20) {
+      gDirty = true;
+    }
+    bool validBattMv = (gHw.battMv >= 2500);
+    bool criticallyLow = !gHw.usbVbus && gHw.battConnected && validBattMv &&
+                         (gHw.battMv <= LOW_BAT_SHUTDOWN_MV ||
+                          (gHw.battMv <= 3550 && gHw.batteryPct <= LOW_BAT_SHUTDOWN_PCT));
+    if (criticallyLow) {
+      if (++gLowBatStrikes >= LOW_BAT_STRIKES_REQUIRED) {
+        shutdownWithSplash("LOW BATTERY", "Charge via USB", COL_RED);
+      }
+    } else {
+      gLowBatStrikes = 0;
+    }
   }
 
   // 3. Poll physical BOOT button (glove-friendly: click = next page, 1s hold = speak run)
@@ -466,10 +529,10 @@ void loop() {
     gDirty = true;
   }
 
-  // 5. Poll QMI8658 6-axis IMU (lift-to-wake, double-flick to speak, 180-deg zipper flip)
-  bool lift = false, shake = false, inverted = gFlipped180;
-  gInput.pollImu(gHw.accelX, gHw.accelY, gHw.accelZ, lift, shake, inverted);
+  // 5. Poll QMI8658 accelerometer only when WAKE+FLIP is enabled (saves idle I2C/CPU draw)
   if (gSettings.wakeAndFlip) {
+    bool lift = false, shake = false, inverted = gFlipped180;
+    gInput.pollImu(gHw.accelX, gHw.accelY, gHw.accelZ, lift, shake, inverted);
     if (lift && !gUi.isScreenOn()) {
       markActive();
     }
@@ -485,11 +548,16 @@ void loop() {
     }
   }
 
-  // 6. Pocket auto-sleep after 30s of inactivity (fresh millis() avoids unsigned underflow after markActive)
+  // 6. Unconditional screen auto-sleep (30s battery / 60s USB) + 30m unlinked off-USB auto-off
   uint32_t sleepNow = millis();
-  if (gSettings.wakeAndFlip && gUi.isScreenOn() && !gAudio.isSpeaking() && !gInput.isTouching() &&
-      ((int32_t)(sleepNow - gLastActivityMs) >= (int32_t)POCKET_SLEEP_MS)) {
+  uint32_t sleepTimeoutMs = gHw.usbVbus ? POCKET_SLEEP_USB_MS : POCKET_SLEEP_BAT_MS;
+  if (gUi.isScreenOn() && !gAudio.isSpeaking() && !gInput.isTouching() &&
+      ((int32_t)(sleepNow - gLastActivityMs) >= (int32_t)sleepTimeoutMs)) {
     gUi.setScreenOn(false);
+  }
+  if (!gHw.usbVbus && !gHw.bleConnected && gRec.status == REC_IDLE && !gAudio.isSpeaking() &&
+      ((int32_t)(sleepNow - gLastKeepaliveMs) >= (int32_t)AUTO_OFF_UNLINKED_MS)) {
+    shutdownWithSplash("AUTO OFF", "Idle 30m - Click PWR", COL_AMBER);
   }
 
   // 7. Refresh AMOLED frame smoothly (~18 FPS when animating, immediately on dirty)
@@ -506,5 +574,5 @@ void loop() {
                gAudio.isSpeaking(), gAudio.currentLevel(), gTrackLens, gCoachScroll, holdMs);
   }
 
-  delay(8);
+  delay((gUi.isScreenOn() || gAudio.isSpeaking()) ? 8 : 25);
 }

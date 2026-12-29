@@ -34,14 +34,18 @@ Patterns inspired directly by Paul's work:
 - **NVS flash persistence and pocket auto-sleep** (`src/charm_prefs.h`, 30s idle display-off, wake on lift/tap/run).
 - **Lift-to-wake, wrist-flick speech, and tap-to-interrupt voice playback** via `QMI8658` and `ES8311`.
 
-## Four Glove-Friendly Screens (`v0.3.0`)
+## Four Glove-Friendly Screens (`v0.3.2`)
 
 1. **Speed & Edge Hero Split** - Left half displays Top Speed + Average Speed; right half displays Toe & Heel median edge angles with a Peak edge marker line (or honest `GPS RIDE` Time + Distance fallback without board pods). Tap the top trail pill to cycle your last 5 NVS-saved runs offline.
 2. **Turn Shape (64-Point Snow Track)** - Corridor-detrended GPS + IMU turn-inflection carve map with `GPS+IMU` / `GPS` provenance badge, tap-toggleable **Speed Heat** and **Toe / Heel** lenses, and pulsing top-speed apex marker.
 3. **How to Move** - Variable-width bilateral turn bars (bar width proportional to real turn duration, height proportional to load) plus a scrollable and tap-to-page multi-sentence `COACH CUE` card synced from Trackk.
-4. **Glove Control** - Live phone recording status, **2.0-second press-and-hold safety ring**, glove-sized `VOL +` / `VOL -` and `VOICE / CHIME / MUTE` controls saved in NVS, `WAKE + FLIP` toggle, and `SUN 100% / DIM 35%` hardware AMOLED brightness toggle.
+4. **Glove Control** - Live phone recording status, **2.0-second press-and-hold safety ring**, glove-sized `VOL +` / `VOL -` and `VOICE / CHIME / MUTE` controls saved in NVS, `WAKE + FLIP` toggle, `SUN 100% / DIM 35%` hardware AMOLED brightness toggle, and live cell voltage + charger state (`3.89V CC 300mA`).
 
-Physical buttons: short-press `BOOT` (`GPIO 0`) cycles screens with gloves on; 1-second hold speaks the last run. Short-press `PWR` sleeps or wakes the AMOLED.
+### Physical Buttons & Battery Protection (`v0.3.2`)
+
+- **TOP button (`BOOT`, `GPIO 0`):** short click advances screens with gloves on; 1-second hold speaks the last run; hold while plugging USB-C forces flash download mode.
+- **BOTTOM button (`PWR`, `AXP2101`):** single click wakes from cold off (`128 ms`) or toggles screen sleep; **2.5-second hold** plays a descending chime, shows `POWER OFF`, and shuts the PMU down cleanly while USB charging continues; **6-second hold** remains the emergency hardware cutoff.
+- **AXP2101 LiPo Charger & Overnight Guard:** explicitly configures safe `300 mA` CC / `4.20 V` CV charging (`50 mA` pre-charge below `3.0 V`, `25 mA` termination, `TS` disabled for 2-wire MX1.25 cells), always auto-sleeps the AMOLED after `30 s` on battery (`60 s` on USB) even when `WAKE+FLIP` is `OFF`, auto-shuts off after `30 min` unlinked off-USB (`~25 uA`), and reserves battery life with clean shutdown at `3.40 V` / `<= 4%` before deep-drain UVLO.
 
 ## Build From Source
 
@@ -53,8 +57,10 @@ python tools/backup_flash.py --port auto
 pio run -e waveshare_206
 pio run -e waveshare_206 -t upload
 
-# 3. Verify live hardware & push a demo run
+# 3. Verify live hardware, inspect live PMU charging, & push a demo run
 python tools/charm_cli.py --verify
+python tools/charm_cli.py --pmu
+python tools/charm_cli.py --monitor-power 50
 python tools/charm_cli.py --demo-tremblant --speak
 
 # 4. Launch the local browser preview & controller on :8791

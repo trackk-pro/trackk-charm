@@ -106,10 +106,57 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Control & verify Trackk Charm over USB serial.")
     parser.add_argument("--port", default="auto", help="Serial port or 'auto' to detect Espressif USB.")
     parser.add_argument("--verify", action="store_true", help="Ping Charm and verify all hardware subsystems.")
+    parser.add_argument("--pmu", action="store_true", help="Read live AXP2101 PMU charging and voltage telemetry.")
+    parser.add_argument("--monitor-power", type=int, default=0, help="Monitor AXP2101 voltage/charge every 10s for N seconds.")
     parser.add_argument("--demo-tremblant", action="store_true", help="Push Mont-Tremblant Flying Mile demo run.")
     parser.add_argument("--speak", action="store_true", help="Make the Charm speak the run.")
     parser.add_argument("--page", type=int, default=None, help="Switch Charm screen (0..3).")
     args = parser.parse_args()
+
+    if args.pmu:
+        msgs = send_and_read(args.port, {"t": "pmu"}, wait_s=2.0)
+        pmu = next((m for m in msgs if m.get("t") == "pmu"), None)
+        if not pmu:
+            print("FAIL: No PMU telemetry response.", file=sys.stderr)
+            return 1
+        print("PMU:", json.dumps(pmu))
+        return 0
+
+    if args.monitor_power > 0:
+        samples: list[dict] = []
+        end_at = time.time() + args.monitor_power
+        sample_idx = 0
+        while True:
+            msgs = send_and_read(args.port, {"t": "pmu"}, wait_s=2.0)
+            pmu = next((m for m in msgs if m.get("t") == "pmu"), None)
+            ts = time.strftime("%H:%M:%S")
+            if pmu:
+                samples.append(pmu)
+                print(
+                    f"[{ts}] #{sample_idx} bat={pmu.get('bat')}% "
+                    f"vbat={pmu.get('vbat')}mV vbus={pmu.get('vbus')}mV vsys={pmu.get('vsys')}mV "
+                    f"chg={pmu.get('chg')} st={pmu.get('st')} conn={pmu.get('conn')} "
+                    f"usb={pmu.get('usb')} ichg={pmu.get('ichg')}mA",
+                    flush=True,
+                )
+            else:
+                print(f"[{ts}] #{sample_idx} NO_PMU_REPLY", flush=True)
+            sample_idx += 1
+            remaining = end_at - time.time()
+            if remaining <= 0:
+                break
+            time.sleep(min(10.0, remaining))
+        if len(samples) >= 2:
+            dv = int(samples[-1].get("vbat", 0)) - int(samples[0].get("vbat", 0))
+            db = int(samples[-1].get("bat", 0)) - int(samples[0].get("bat", 0))
+            print(
+                f"SUMMARY: {len(samples)} samples | vbat {samples[0].get('vbat')}mV -> "
+                f"{samples[-1].get('vbat')}mV (delta {dv:+d}mV) | bat {samples[0].get('bat')}% -> "
+                f"{samples[-1].get('bat')}% (delta {db:+d}%)",
+                flush=True,
+            )
+            return 0
+        return 1
 
     if args.verify:
         msgs = send_and_read(args.port, {"t": "ping"}, wait_s=2.5)

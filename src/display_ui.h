@@ -100,6 +100,36 @@ class CharmDisplayUi {
     flipped180_ = flip;
   }
 
+  void showShutdownSplash(const char* title, const char* sub, uint16_t borderCol = COL_RED) {
+    if (!ok_) return;
+    if (!screenOn_) {
+      screenOn_ = true;
+      panel_->displayOn();
+      panel_->setBrightness(dimMode_ ? 88 : 255);
+    }
+    canvas_->fillScreen(COL_BLACK);
+    int cw = min<int>(layout_.w - 48, 300);
+    int ch = 124;
+    int cx = (layout_.w - cw) / 2;
+    int cy = (layout_.h - ch) / 2;
+    canvas_->fillRoundRect(cx, cy, cw, ch, 22, COL_CARD_HI);
+    canvas_->drawRoundRect(cx, cy, cw, ch, 22, borderCol);
+    canvas_->setTextSize(3);
+    canvas_->setTextColor(COL_WHITE);
+    canvas_->setCursor(cx + (cw - (int)strlen(title) * 18) / 2, cy + 34);
+    canvas_->print(title);
+    canvas_->setTextSize(2);
+    canvas_->setTextColor(COL_MUTED);
+    canvas_->setCursor(cx + (cw - (int)strlen(sub) * 12) / 2, cy + 78);
+    canvas_->print(sub);
+    applyFlip180IfNeeded();
+    canvas_->flush();
+  }
+
+  void showPowerOffSplash() {
+    showShutdownSplash("POWER OFF", "Click PWR to wake", COL_RED);
+  }
+
   void render(
       uint8_t page,
       const CharmRunData& run,
@@ -129,12 +159,17 @@ class CharmDisplayUi {
         drawMoveGraphPage(run, coachScrollLine);
         break;
       default:
-        drawGloveControlPage(rec, settings, runCount, holdMs);
+        drawGloveControlPage(rec, hw, settings, runCount, holdMs);
         break;
     }
 
     drawPageDots(page % 4);
+    applyFlip180IfNeeded();
+    canvas_->flush();
+  }
 
+ private:
+  void applyFlip180IfNeeded() {
     // Software 180-deg framebuffer flip avoids panel col_offset2 drift across CO5300/SH8601/175C.
     if (flipped180_) {
       uint16_t* fb = canvas_->getFramebuffer();
@@ -148,11 +183,7 @@ class CharmDisplayUi {
         }
       }
     }
-
-    canvas_->flush();
   }
-
- private:
   void drawTopChrome(const CharmHwStatus& hw, const CharmSettings& settings) {
     const CharmRect& lp = layout_.linkPill;
     uint16_t dotCol = hw.bleConnected ? COL_EMERALD : COL_TOE;
@@ -190,12 +221,39 @@ class CharmDisplayUi {
 
     const CharmRect& bp = layout_.batPill;
     char batBuf[16];
-    snprintf(batBuf, sizeof(batBuf), "%s%d%%", hw.usbVbus ? "+" : "", hw.batteryPct);
-    canvas_->fillRoundRect(bp.x, bp.y, bp.w, bp.h, bp.h / 2, COL_CARD);
-    canvas_->drawRoundRect(bp.x, bp.y, bp.w, bp.h, bp.h / 2, COL_BORDER);
+    uint16_t batBorder = COL_BORDER;
     uint16_t batCol = hw.batteryPct > 25 ? COL_EMERALD : COL_RED;
+    uint16_t batTextCol = COL_WHITE;
+    if (!hw.battConnected && hw.usbVbus) {
+      strlcpy(batBuf, "USB", sizeof(batBuf));
+      batBorder = COL_EMERALD;
+      batCol = COL_EMERALD;
+      batTextCol = COL_WHITE;
+    } else if (hw.charging) {
+      snprintf(batBuf, sizeof(batBuf), "+%d%%", hw.batteryPct);
+      batBorder = COL_AMBER;
+      batCol = COL_AMBER;
+      batTextCol = COL_AMBER;
+    } else if (hw.usbVbus && hw.chargerStatus == 4) {
+      snprintf(batBuf, sizeof(batBuf), "%d%%", hw.batteryPct);
+      batBorder = COL_EMERALD;
+      batCol = COL_EMERALD;
+      batTextCol = COL_EMERALD;
+    } else if (hw.usbVbus) {
+      snprintf(batBuf, sizeof(batBuf), "!%d%%", hw.batteryPct);
+      batBorder = COL_RED;
+      batCol = COL_AMBER;
+      batTextCol = COL_RED;
+    } else {
+      snprintf(batBuf, sizeof(batBuf), "%d%%", hw.batteryPct);
+      batBorder = COL_BORDER;
+      batCol = hw.batteryPct > 25 ? COL_EMERALD : COL_RED;
+      batTextCol = COL_WHITE;
+    }
+    canvas_->fillRoundRect(bp.x, bp.y, bp.w, bp.h, bp.h / 2, COL_CARD);
+    canvas_->drawRoundRect(bp.x, bp.y, bp.w, bp.h, bp.h / 2, batBorder);
     canvas_->fillRoundRect(bp.x + 10, bp.y + (bp.h - 10) / 2, 14, 10, 2, batCol);
-    canvas_->setTextColor(COL_WHITE);
+    canvas_->setTextColor(batTextCol);
     canvas_->setTextSize(2);
     canvas_->setCursor(bp.x + 30, layout_.chromeTextY);
     canvas_->print(batBuf);
@@ -786,6 +844,7 @@ class CharmDisplayUi {
   // SCREEN 3: GLOVE CONTROL (2.0s HOLD RING + VOLUME/MODE + WAKE/FLIP + BRIGHTNESS)
   void drawGloveControlPage(
       const CharmRecState& rec,
+      const CharmHwStatus& hw,
       const CharmSettings& settings,
       uint8_t runCount,
       uint32_t holdMs) {
@@ -901,19 +960,49 @@ class CharmDisplayUi {
     canvas_->setCursor(bc.x + (bc.w - (int)strlen(brTxt) * 12) / 2, bc.y + (bc.h - 14) / 2);
     canvas_->print(brTxt);
 
-    // Footer credit + NVS saved runs counter (pure ASCII, no CP437 corruption)
+    // Footer credit + live PMU voltage/state + NVS saved runs counter (pure ASCII, no CP437 corruption)
     const CharmRect& cr = layout_.creditCard;
     canvas_->fillRoundRect(cr.x, cr.y, cr.w, cr.h, 18, COL_CARD_HI);
     canvas_->drawRoundRect(cr.x, cr.y, cr.w, cr.h, 18, COL_BORDER);
     canvas_->setTextSize(2);
     canvas_->setTextColor(COL_EMERALD);
-    canvas_->setCursor(cr.x + 14, cr.y + 12);
+    canvas_->setCursor(cr.x + 14, cr.y + 10);
     char verBuf[32];
     snprintf(verBuf, sizeof(verBuf), "CHARM v" CHARM_FW_VERSION "  %u/5", (unsigned)runCount);
     canvas_->print(verBuf);
+
+    char pwrBuf[32];
+    uint16_t pwrCol = COL_WHITE;
+    if (!hw.battConnected) {
+      strlcpy(pwrBuf, hw.usbVbus ? "NO BATT  USB" : "NO BATT", sizeof(pwrBuf));
+      pwrCol = COL_AMBER;
+    } else if (hw.charging) {
+      float v = hw.battMv / 1000.0f;
+      const char* st = chargerStatusLabel(hw.chargerStatus);
+      char stUp[6];
+      size_t k = 0;
+      for (; st[k] && k + 1 < sizeof(stUp); k++) stUp[k] = (char)toupper(st[k]);
+      stUp[k] = '\0';
+      snprintf(pwrBuf, sizeof(pwrBuf), "%.2fV %s %umA", v, stUp, (unsigned)hw.ichgMa);
+      pwrCol = COL_AMBER;
+    } else if (hw.usbVbus && hw.chargerStatus == 4) {
+      snprintf(pwrBuf, sizeof(pwrBuf), "%.2fV FULL USB", hw.battMv / 1000.0f);
+      pwrCol = COL_EMERALD;
+    } else if (hw.usbVbus) {
+      snprintf(pwrBuf, sizeof(pwrBuf), "%.2fV USB STOP", hw.battMv / 1000.0f);
+      pwrCol = COL_RED;
+    } else {
+      snprintf(pwrBuf, sizeof(pwrBuf), "%.2fV ON BATT", hw.battMv / 1000.0f);
+      pwrCol = hw.batteryPct > 25 ? COL_TOE : COL_RED;
+    }
+    canvas_->setTextColor(pwrCol);
+    canvas_->setCursor(cr.x + 14, cr.y + (cr.h >= 78 ? 34 : 30));
+    canvas_->print(pwrBuf);
+
+    canvas_->setTextSize(1);
     canvas_->setTextColor(COL_MUTED);
-    canvas_->setCursor(cr.x + 14, cr.y + cr.h - 26);
-    canvas_->print(cr.w < 300 ? "Thx Paul O'Brien" : "Thx Paul O'Brien / MoDaCo");
+    canvas_->setCursor(cr.x + 14, cr.y + cr.h - (cr.h >= 78 ? 16 : 14));
+    canvas_->print(cr.w < 300 ? "Thx Paul O'Brien / PWR 2.5s" : "Thx Paul O'Brien - PWR 2.5s OFF");
   }
 
   CharmLayout layout_{};
