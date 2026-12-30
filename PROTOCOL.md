@@ -233,4 +233,4 @@ Supported `topic` values: `"compare"` (`VS PREV`), `"edges"` (`EDGES`), `"day"` 
 { "t": "net", "on": 0 }
 ```
 
-Emitted on boot, on `ping`, and whenever the rider taps the Pane 4 `OFFLINE` / `ONLINE` toggle on the Charm. Sent from Phone -> Charm when toggled in the companion screen. Kept as an 18-byte message separate from `hello` so `hello` stays `<= 240` bytes under a 247-byte ATT MTU.
+Emitted on boot, on `ping`, and whenever the rider taps the Pane 4 `OFFLINE` / `ONLINE` toggle on the Charm. Sent from Phone -> Charm when toggled in the companion screen. Kept as an 18-byte message separate from `hello` so `hello` stays `<= 241` bytes under a 247-byte ATT MTU (`244`-byte payload cap).

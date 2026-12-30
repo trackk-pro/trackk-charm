@@ -61,8 +61,11 @@ static bool gDirty = true;
 
 // Screen 5 voice memo capture & Quick-Tag state
 static bool gScreen4TouchActive = false;
+static bool gPuckHitMic = false;
 static bool gPuckStartedRec = false;
 static bool gPuckStopOnRelease = false;
+static int16_t gPuckStartX = 0;
+static int16_t gPuckStartY = 0;
 static uint32_t gPuckDownAtMs = 0;
 static uint32_t gPendingTagMemoId = 0;
 static uint32_t gQuickTagStartMs = 0;
@@ -554,7 +557,10 @@ static void applyIncomingJson(const char* raw, size_t len) {
     return;
   }
   if (strcmp(t, "net") == 0) {
-    bool nextOnline = (doc["on"] | 0) != 0;
+    if (!doc["on"].is<bool>() && !doc["on"].is<int>()) {
+      return;
+    }
+    bool nextOnline = doc["on"].is<bool>() ? doc["on"].as<bool>() : (doc["on"].as<int>() != 0);
     if (gSettings.onlineCoach != nextOnline) {
       gSettings.onlineCoach = nextOnline;
       gPrefs.saveSettings(gSettings);
@@ -1014,17 +1020,21 @@ void loop() {
     gSwallowWakeTouch = true;
   }
 
-  // Screen 4 instant touch-down capture: < 450 ms = Tap-Latch, >= 450 ms = Hold-to-Talk (zero clipped words)
+  // Screen 4 instant touch-down capture: swipe cancels silently, < 450 ms tap = Tap-Latch, >= 450 ms = Hold-to-Talk
   if (gPage == 4 && !gVoice.showQuickTags && !gSwallowWakeTouch) {
     if (gInput.isTouching()) {
       if (!gScreen4TouchActive) {
         gScreen4TouchActive = true;
+        gPuckHitMic = false;
         gPuckStartedRec = false;
         gPuckStopOnRelease = false;
+        gPuckStartX = gInput.touchX();
+        gPuckStartY = gInput.touchY();
         const bool hitMicTarget = isShowingCoachReplyCard()
-                                      ? gUi.layout().hitCoachAskMic(gInput.touchX(), gInput.touchY())
-                                      : gUi.layout().hitMemoRing(gInput.touchX(), gInput.touchY());
+                                      ? gUi.layout().hitCoachAskMic(gPuckStartX, gPuckStartY)
+                                      : gUi.layout().hitMemoRing(gPuckStartX, gPuckStartY);
         if (hitMicTarget) {
+          gPuckHitMic = true;
           if (gAudio.isRecording()) {
             gPuckStopOnRelease = true;
           } else {
@@ -1033,15 +1043,38 @@ void loop() {
             gPuckStartedRec = gAudio.isRecording();
           }
         }
+      } else if (gPuckStartedRec && gAudio.isRecording()) {
+        int16_t dx = gInput.touchX() - gPuckStartX;
+        int16_t dy = gInput.touchY() - gPuckStartY;
+        if (gInput.hasScrolled() || abs(dx) >= 32 || abs(dy) >= 32) {
+          gAudio.cancelCapture();
+          gVoice.recording = false;
+          gVoice.micLevel = 0;
+          gPuckStartedRec = false;
+          gPuckHitMic = false;
+          gDirty = true;
+        }
       }
     } else if (gScreen4TouchActive) {
+      bool hitMic = gPuckHitMic;
       bool startedThisPress = gPuckStartedRec;
       bool stopOnRelease = gPuckStopOnRelease;
       uint32_t pressMs = now - gPuckDownAtMs;
       gScreen4TouchActive = false;
+      gPuckHitMic = false;
       gPuckStartedRec = false;
       gPuckStopOnRelease = false;
-      if (stopOnRelease) {
+      bool isSwipeOrScroll =
+          (tev.kind == GESTURE_SWIPE_LEFT || tev.kind == GESTURE_SWIPE_RIGHT ||
+           tev.kind == GESTURE_SCROLL_Y);
+      if (isSwipeOrScroll) {
+        if (startedThisPress && gAudio.isRecording()) {
+          gAudio.cancelCapture();
+          gVoice.recording = false;
+          gVoice.micLevel = 0;
+          gDirty = true;
+        }
+      } else if (stopOnRelease) {
         tev.kind = GESTURE_NONE;
         if (gAudio.isRecording()) {
           finishVoiceCapture();
@@ -1051,10 +1084,13 @@ void loop() {
         if (pressMs >= 450 && gAudio.isRecording()) {
           finishVoiceCapture();
         }
+      } else if (hitMic) {
+        tev.kind = GESTURE_NONE;
       }
     }
   } else if (!gInput.isTouching()) {
     gScreen4TouchActive = false;
+    gPuckHitMic = false;
     gPuckStartedRec = false;
     gPuckStopOnRelease = false;
   }

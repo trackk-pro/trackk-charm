@@ -169,6 +169,21 @@ class CharmAudioCoach {
   }
 
   // Must be called strictly on Core 1.
+  void cancelCapture() {
+    if (!recording_ && !captureAutoStopped_) return;
+    recording_ = false;
+    uint32_t waitStart = millis();
+    while (capturingBusy_ && (millis() - waitStart < 80)) {
+      delay(2);
+    }
+    setMicHardwareActive(false);
+    captureAutoStopped_ = false;
+    captureLen_ = 0;
+    captureSamples_ = 0;
+    micLevel_ = 0;
+  }
+
+  // Must be called strictly on Core 1.
   bool stopCapture(const uint8_t*& outBuf, size_t& outBytes, uint16_t& outDurMs) {
     outBuf = captureBuf_;
     outBytes = 0;
