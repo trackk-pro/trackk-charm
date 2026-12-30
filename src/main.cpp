@@ -70,7 +70,9 @@ static bool gLastCoachReplyWasStream = false;
 static volatile bool gCoachStreamPacketSeen = false;
 static uint32_t gCoachFallbackAtMs = 0;
 static uint8_t gCoachFallbackChip = 0xFF;
+static uint32_t gCoachVoiceTimeoutAtMs = 0;
 static constexpr uint32_t COACH_PHONE_REPLY_TIMEOUT_MS = 3200;
+static constexpr uint32_t COACH_VOICE_REPLY_TIMEOUT_MS = 10500;
 
 // Non-blocking BLE memo uplink state machine
 enum UplinkPhase : uint8_t {
@@ -150,6 +152,7 @@ static void markActive() {
 }
 
 static void finishVoiceCapture(bool allowQuickTag = true);
+static void resetUplinkState(uint32_t backoffMs = 0);
 
 static void shutdownWithSplash(const char* title, const char* sub, uint16_t borderCol) {
   if (gAudio.isRecording()) {
@@ -217,6 +220,30 @@ static void finishVoiceCapture(bool allowQuickTag) {
   } else {
     gPendingTagMemoId = 0;
     gVoice.showQuickTags = false;
+    if (gVoice.mode == VOICE_MODE_COACH) {
+      gVault.clearStaleUnsyncedCoachQuestions(memoId);
+      refreshVoiceVaultCounts();
+      if (gUplinkPhase != UPLINK_IDLE && gUplinkMeta.mode != VOICE_MODE_COACH) {
+        resetUplinkState(0);
+      }
+      gLastUplinkTriedId = 0;
+      gCoachFallbackAtMs = 0;
+      gCoachFallbackChip = 0xFF;
+      if (gHw.bleConnected) {
+        strlcpy(gVoice.coachQuestion, "ASKING COACH...", sizeof(gVoice.coachQuestion));
+        strlcpy(gVoice.coachReply, "Sending voice question to Trackk on your phone...",
+                sizeof(gVoice.coachReply));
+        gCoachVoiceTimeoutAtMs = millis() + COACH_VOICE_REPLY_TIMEOUT_MS;
+      } else {
+        strlcpy(gVoice.coachQuestion, "PHONE OFFLINE", sizeof(gVoice.coachQuestion));
+        strlcpy(gVoice.coachReply,
+                "Link Trackk over Bluetooth for spoken Q&A, or tap VS PREV, EDGES, or DAY BEST.",
+                sizeof(gVoice.coachReply));
+        gCoachVoiceTimeoutAtMs = 0;
+        gAudio.playTone(440, 60);
+      }
+      gDirty = true;
+    }
     enqueueSdMirror(memoId);
     gUplinkBackoffUntilMs = 0;
   }
@@ -337,7 +364,7 @@ static void replaySavedVoiceAudio() {
   }
 }
 
-static void resetUplinkState(uint32_t backoffMs = 0) {
+static void resetUplinkState(uint32_t backoffMs) {
   gUplinkPhase = UPLINK_IDLE;
   gUplinkOffset = 0;
   gUplinkSeq = 0;
@@ -578,6 +605,7 @@ static void applyIncomingJson(const char* raw, size_t len) {
     gVoice.hasCoachReply = (gVoice.coachReply[0] != '\0') || gVault.hasSavedCoachReply();
     gVoice.mode = VOICE_MODE_COACH;
     gPage = 4;
+    gCoachVoiceTimeoutAtMs = 0;
     if (gVoice.coachReply[0] != '\0') {
       gCoachFallbackAtMs = 0;
       gCoachFallbackChip = 0xFF;
@@ -818,7 +846,20 @@ void loop() {
     gCoachStreamPacketSeen = false;
     gCoachFallbackAtMs = 0;
     gCoachFallbackChip = 0xFF;
+    gCoachVoiceTimeoutAtMs = 0;
     gLastCoachReplyWasStream = true;
+  }
+
+  if (gCoachVoiceTimeoutAtMs != 0 && (int32_t)(now - gCoachVoiceTimeoutAtMs) >= 0) {
+    gCoachVoiceTimeoutAtMs = 0;
+    if (gVoice.mode == VOICE_MODE_COACH && !gAudio.isRecording()) {
+      strlcpy(gVoice.coachQuestion, "NO PHONE REPLY", sizeof(gVoice.coachQuestion));
+      strlcpy(gVoice.coachReply,
+              "Check Trackk Bluetooth and Mic permission on phone, or tap a chip below.",
+              sizeof(gVoice.coachReply));
+      gAudio.playTone(392, 65);
+      gDirty = true;
+    }
   }
 
   // Archive incoming streamed Coach voice replies to LittleFS + optional MicroSD
@@ -1055,6 +1096,29 @@ void loop() {
         } else if (ui.hitReplayBtn(tev.x, tev.y)) {
           applyQuickTagAndClose(QTAG_NONE);
         }
+      } else if (!gAudio.isRecording() && ui.hitVoiceModeTab(tev.x, tev.y) >= 0) {
+        int tab = ui.hitVoiceModeTab(tev.x, tev.y);
+        if (tab == 0) {
+          gVoice.mode = VOICE_MODE_MEMO;
+          gAudio.playTone(660, 35);
+        } else {
+          gVoice.mode = VOICE_MODE_COACH;
+          if (isShowingCoachReplyCard()) {
+            gVoice.coachQuestion[0] = '\0';
+            gVoice.coachReply[0] = '\0';
+            gCoachVoiceTimeoutAtMs = 0;
+          }
+          gAudio.playTone(820, 35);
+        }
+        gDirty = true;
+      } else if (!gAudio.isRecording() && ui.hitStoragePill(tev.x, tev.y)) {
+        gAudio.stopSpeaking();
+        gVault.probeSdCard(gHw);
+        gVault.refreshLfsStats(gHw);
+        refreshVoiceVaultCounts();
+        gAudio.playTone(gHw.sdOk ? 920 : 600, 40);
+        gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
+        gDirty = true;
       } else if (isShowingCoachReplyCard() ? ui.hitCoachAskMic(tev.x, tev.y)
                                            : ui.hitMemoRing(tev.x, tev.y)) {
         if (gAudio.isRecording()) {
@@ -1065,24 +1129,14 @@ void loop() {
       } else if (isShowingCoachReplyCard() && ui.hitCoachReplyBox(tev.x, tev.y)) {
         gVoice.coachQuestion[0] = '\0';
         gVoice.coachReply[0] = '\0';
+        gCoachVoiceTimeoutAtMs = 0;
         gAudio.playTone(540, 24);
-        gDirty = true;
-      } else if (!gAudio.isRecording() && ui.hitVoiceModePill(tev.x, tev.y)) {
-        gVoice.mode = (gVoice.mode == VOICE_MODE_MEMO) ? VOICE_MODE_COACH : VOICE_MODE_MEMO;
-        gAudio.playTone(gVoice.mode == VOICE_MODE_COACH ? 820 : 660, 35);
-        gDirty = true;
-      } else if (!gAudio.isRecording() && ui.hitStoragePill(tev.x, tev.y)) {
-        gAudio.stopSpeaking();
-        gVault.probeSdCard(gHw);
-        gVault.refreshLfsStats(gHw);
-        refreshVoiceVaultCounts();
-        gAudio.playTone(gHw.sdOk ? 920 : 600, 40);
-        gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
         gDirty = true;
       } else if (!gAudio.isRecording() && gVoice.mode == VOICE_MODE_COACH) {
         int chip = ui.hitCoachChip(tev.x, tev.y);
         if (chip >= 0) {
           static const char* kTopics[3] = {"compare", "edges", "day"};
+          gCoachVoiceTimeoutAtMs = 0;
           populateLocalCoachCard(chip);
           gAudio.playTone(880, 45);
           if (gHw.bleConnected) {

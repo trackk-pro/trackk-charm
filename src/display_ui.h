@@ -1018,16 +1018,33 @@ class CharmDisplayUi {
     const bool coachMode = (voice.mode == VOICE_MODE_COACH);
     const uint16_t modeAccent = coachMode ? COL_SWITCH : COL_EMERALD;
 
-    // Top-left mode toggle pill: VOICE MEMO <-> ASK COACH
+    // Top-left 2-tab segmented switcher: [ MEMO | COACH ]
     const CharmRect& mp = layout_.voiceModePill;
-    canvas_->fillRoundRect(mp.x, mp.y, mp.w, mp.h, 14, COL_CARD_HI);
-    canvas_->drawRoundRect(mp.x, mp.y, mp.w, mp.h, 14, modeAccent);
-    const char* modeLbl = coachMode ? "ASK COACH" : "VOICE MEMO";
-    if (mp.w < 176) modeLbl = coachMode ? "COACH" : "MEMO";
+    const CharmRect memoTab = layout_.memoTabRect();
+    const CharmRect coachTab = layout_.coachTabRect();
+    canvas_->fillRoundRect(mp.x, mp.y, mp.w, mp.h, 14, COL_CARD);
+    canvas_->drawRoundRect(mp.x, mp.y, mp.w, mp.h, 14, COL_BORDER);
+    if (!coachMode) {
+      canvas_->fillRoundRect(memoTab.x + 2, memoTab.y + 2, memoTab.w - 3, memoTab.h - 4, 12, COL_EMERALD_DK);
+      canvas_->drawRoundRect(memoTab.x + 2, memoTab.y + 2, memoTab.w - 3, memoTab.h - 4, 12, COL_EMERALD);
+    } else {
+      canvas_->fillRoundRect(coachTab.x + 1, coachTab.y + 2, coachTab.w - 3, coachTab.h - 4, 12, COL_CARD_HI);
+      canvas_->drawRoundRect(coachTab.x + 1, coachTab.y + 2, coachTab.w - 3, coachTab.h - 4, 12, COL_SWITCH);
+    }
     canvas_->setTextSize(2);
-    canvas_->setTextColor(modeAccent);
-    canvas_->setCursor(mp.x + (mp.w - (int)strlen(modeLbl) * 12) / 2, mp.y + (mp.h - 14) / 2);
-    canvas_->print(modeLbl);
+    const char* memoTxt = "MEMO";
+    canvas_->setTextColor(!coachMode ? COL_WHITE : COL_MUTED);
+    canvas_->setCursor(
+        memoTab.x + (memoTab.w - (int)strlen(memoTxt) * 12) / 2,
+        memoTab.y + (memoTab.h - 14) / 2);
+    canvas_->print(memoTxt);
+
+    const char* coachTxt = "COACH";
+    canvas_->setTextColor(coachMode ? COL_SWITCH : COL_MUTED);
+    canvas_->setCursor(
+        coachTab.x + (coachTab.w - (int)strlen(coachTxt) * 12) / 2,
+        coachTab.y + (coachTab.h - 14) / 2);
+    canvas_->print(coachTxt);
 
     // Top-right storage & offline queue pill (tappable to re-probe MicroSD)
     const CharmRect& sp = layout_.storagePill;
@@ -1273,7 +1290,7 @@ class CharmDisplayUi {
     } else {
       char rTxt[28];
       if (coachMode) {
-        if (voice.hasCoachReply && voice.coachReply[0] != '\0') {
+        if (voice.hasCoachReply) {
           strlcpy(rTxt, "REPLAY COACH REPLY", sizeof(rTxt));
         } else {
           strlcpy(rTxt, "TAP CHIP OR SPEAK", sizeof(rTxt));

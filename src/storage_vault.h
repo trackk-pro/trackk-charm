@@ -237,7 +237,26 @@ class CharmStorageVault {
     return false;
   }
 
+  void clearStaleUnsyncedCoachQuestions(uint32_t keepId) {
+    bool changed = false;
+    for (uint8_t i = 0; i < index_.count; i++) {
+      if (!index_.items[i].synced && index_.items[i].mode == VOICE_MODE_COACH &&
+          index_.items[i].id != keepId) {
+        index_.items[i].synced = 1;
+        changed = true;
+      }
+    }
+    if (changed) saveIndex();
+  }
+
   bool nextUnsyncedMemo(CharmMemoMeta& out, uint32_t skipId = 0, uint32_t afterId = 0) const {
+    for (int i = (int)index_.count - 1; i >= 0; i--) {
+      if (!index_.items[i].synced && index_.items[i].mode == VOICE_MODE_COACH &&
+          index_.items[i].id != skipId) {
+        out = index_.items[i];
+        return true;
+      }
+    }
     for (uint8_t i = 0; i < index_.count; i++) {
       if (!index_.items[i].synced && index_.items[i].id != skipId &&
           index_.items[i].id > afterId) {

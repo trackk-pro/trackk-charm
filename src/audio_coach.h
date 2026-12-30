@@ -664,11 +664,11 @@ class CharmAudioCoach {
     windCutPct_ = 0;
 #endif
 
-    // Gentle slow AGC targeting clean speech RMS (~2400) with headroom against ADPCM slope-overload
+    // Gentle slow AGC targeting clean speech RMS (~3200) for wrist-distance clarity with headroom
     float blockRms = sqrtf((dualValid ? sumE : max(leftE, rightE)) / (float)frames);
-    if (blockRms > 180.0f) {
-      float desired = constrain(2400.0f / blockRms, 0.60f, 1.80f);
-      agcGain_ = agcGain_ * 0.97f + desired * 0.03f;
+    if (blockRms > 190.0f) {
+      float desired = constrain(3200.0f / blockRms, 0.60f, 2.60f);
+      agcGain_ = agcGain_ * 0.96f + desired * 0.04f;
     }
 
     float peak = 0.0f;
@@ -683,7 +683,7 @@ class CharmAudioCoach {
 #else
       mono = (leftE >= rightE) ? filtL[i] : filtR[i];
 #endif
-      // Mild ~5.2 kHz anti-slew pre-filter + smooth soft-knee limiter for crisp 4-bit IMA-ADPCM
+      // One-pole ~3.8 kHz anti-slew pre-filter + smooth soft-knee limiter for crisp 4-bit IMA-ADPCM
       preAdpcmLp_ += 0.72f * (mono - preAdpcmLp_);
       float x = preAdpcmLp_ * agcGain_;
       float soft = (x * 24000.0f) / (24000.0f + fabsf(x) * 0.45f);

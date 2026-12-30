@@ -126,6 +126,22 @@ struct CharmLayout {
     return (dx * dx + dy * dy) <= (r * r);
   }
 
+  CharmRect memoTabRect() const {
+    int16_t halfW = (int16_t)(voiceModePill.w / 2);
+    return {voiceModePill.x, voiceModePill.y, halfW, voiceModePill.h};
+  }
+
+  CharmRect coachTabRect() const {
+    int16_t halfW = (int16_t)(voiceModePill.w / 2);
+    return {(int16_t)(voiceModePill.x + halfW), voiceModePill.y, (int16_t)(voiceModePill.w - halfW), voiceModePill.h};
+  }
+
+  int hitVoiceModeTab(int16_t px, int16_t py) const {
+    if (!voiceModePill.contains(px, py, 8)) return -1;
+    int16_t splitX = (int16_t)(voiceModePill.x + voiceModePill.w / 2);
+    return (px < splitX) ? 0 : 1;
+  }
+
   bool hitVoiceModePill(int16_t px, int16_t py) const {
     return voiceModePill.contains(px, py, 8);
   }
@@ -165,7 +181,7 @@ struct CharmLayout {
   }
 
   bool hitCoachAskMic(int16_t px, int16_t py) const {
-    return coachAskMicRect().contains(px, py, 12);
+    return coachAskMicRect().contains(px, py, 6);
   }
 
   bool hitCoachReplyBox(int16_t px, int16_t py) const {
