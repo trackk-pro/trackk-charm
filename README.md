@@ -21,7 +21,7 @@ The installer checks your chip and flash size, walks you through saving a privat
 
 *\*On the 1.8" V2 hardware revision (`CO5300` + `CST820`), add `-DCHARM_USE_CO5300` for display init. Contributions adding CST820 or additional boards (ESP32-C6, M5Stack, LilyGO, e-ink) are welcome in `src/hal/boards/`.*
 
-All three bundled boards share a single 16 MB-safe partition table (`partitions_charm.csv`), leaving the upper 16 MB untouched on 32 MB boards.
+`waveshare_206` and `waveshare_175c` use `partitions_charm_32mb.csv` (`19.875 MB` onboard LittleFS spool = up to `192` memos / ~40 minutes of offline voice memos with no SD card) while `waveshare_18` uses `partitions_charm.csv` (`3.875 MB` LittleFS = up to `40` memos / ~8 minutes), keeping `nvs`, `app0`, and `app1` at identical offsets and the firmware download at ~1.1 MB. Unsynced memos are never silently evicted. Inserting a MicroSD card into `2.06"` (`HSPI`/`SPI3_HOST`) or `1.8"` (`1-bit SD_MMC`) automatically enables the optional **SD Pro Vault** (`/trackk/memos/*.wav`, `/trackk/runs/*.json`, `/trackk/coach/*.adp`, and drop-in `/trackk/voices/<clipId>.adp` overrides) with zero overhead when empty.
 
 ## Thank You to Paul O'Brien (@paulobrien / MoDaCo)
 
@@ -34,16 +34,17 @@ Patterns inspired directly by Paul's work:
 - **NVS flash persistence and pocket auto-sleep** (`src/charm_prefs.h`, 30s idle display-off, wake on lift/tap/run).
 - **Lift-to-wake, wrist-flick speech, and tap-to-interrupt voice playback** via `QMI8658` and `ES8311`.
 
-## Four Glove-Friendly Screens (`v0.3.2`)
+## Five Glove-Friendly Screens (`v0.4.0`)
 
 1. **Speed & Edge Hero Split** - Left half displays Top Speed + Average Speed; right half displays Toe & Heel median edge angles with a Peak edge marker line (or honest `GPS RIDE` Time + Distance fallback without board pods). Tap the top trail pill to cycle your last 5 NVS-saved runs offline.
 2. **Turn Shape (64-Point Snow Track)** - Corridor-detrended GPS + IMU turn-inflection carve map with `GPS+IMU` / `GPS` provenance badge, tap-toggleable **Speed Heat** and **Toe / Heel** lenses, and pulsing top-speed apex marker.
 3. **How to Move** - Variable-width bilateral turn bars (bar width proportional to real turn duration, height proportional to load) plus a scrollable and tap-to-page multi-sentence `COACH CUE` card synced from Trackk.
 4. **Glove Control** - Live phone recording status, **2.0-second press-and-hold safety ring**, glove-sized `VOL +` / `VOL -` and `VOICE / CHIME / MUTE` controls saved in NVS, `WAKE + FLIP` toggle, `SUN 100% / DIM 35%` hardware AMOLED brightness toggle, and live cell voltage + charger state (`3.89V CC 300mA`).
+5. **Dual-Mic Voice Note & Offline Ask Coach** - Switch between **VOICE MEMO** (chairlift Run Logger memos with `ES7210` dual-mic wind coherence filtering, 5-second `SNOW / CARVE / GEAR / LINE` glove quick-tags, offline LittleFS spool, optional MicroSD `.wav` Pro Vault, and automatic BLE sync) and **ASK COACH** (speak a question or tap `VS PREV` / `EDGES` / `DAY BEST` for an offline spoken Coach reply streamed straight back out of the Charm speaker).
 
-### Physical Buttons & Battery Protection (`v0.3.2`)
+### Physical Buttons & Battery Protection (`v0.4.0`)
 
-- **TOP button (`BOOT`, `GPIO 0`):** short click advances screens with gloves on; 1-second hold speaks the last run; hold while plugging USB-C forces flash download mode.
+- **TOP button (`BOOT`, `GPIO 0`):** short click advances screens (or stops an active memo); **double-click** jumps straight to Screen 5 and starts/stops a voice memo with thick mittens; 1-second hold speaks the last run; hold while plugging USB-C forces flash download mode.
 - **BOTTOM button (`PWR`, `AXP2101`):** single click wakes from cold off (`128 ms`) or toggles screen sleep; **2.5-second hold** plays a descending chime, shows `POWER OFF`, and shuts the PMU down cleanly while USB charging continues; **6-second hold** remains the emergency hardware cutoff.
 - **AXP2101 LiPo Charger & Overnight Guard:** explicitly configures safe `300 mA` CC / `4.20 V` CV charging (`50 mA` pre-charge below `3.0 V`, `25 mA` termination, `TS` disabled for 2-wire MX1.25 cells), always auto-sleeps the AMOLED after `30 s` on battery (`60 s` on USB) even when `WAKE+FLIP` is `OFF`, auto-shuts off after `30 min` unlinked off-USB (`~25 uA`), and reserves battery life with clean shutdown at `3.40 V` / `<= 4%` before deep-drain UVLO.
 

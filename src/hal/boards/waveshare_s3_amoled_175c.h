@@ -43,3 +43,9 @@
 #define AUDIO_DOUT_PIN 8
 #define AUDIO_DIN_PIN 10
 #define AUDIO_PA_PIN 46
+
+#define CHARM_MIC_DRIVER CHARM_MIC_ES7210
+#define ES7210_I2C_ADDR 0x40
+
+// GPIO 1/2/3 on 1.75C are LCD_RESET / TOUCH_RST / PWR; never probe SDMMC on those pins.
+#define CHARM_SD_MODE CHARM_SD_NONE

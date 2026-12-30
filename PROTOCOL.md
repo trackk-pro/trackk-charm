@@ -1,6 +1,6 @@
-# Trackk Charm BLE Protocol Specification (`v1` / Firmware `0.3.2`)
+# Trackk Charm BLE Protocol Specification (`v1` / Firmware `0.4.0`)
 
-The Trackk Charm protocol is open and hardware-agnostic. Any wearable, dev board, e-ink display, speaker badge, or smartwatch that exposes this BLE GATT service works directly with Trackk's mobile app companion module, regardless of screen size, shape, or MCU. All `v0.3.x` fields are additive and optional so `v0.2.0` senders and third-party devices remain fully compatible.
+The Trackk Charm protocol is open and hardware-agnostic. Any wearable, dev board, e-ink display, speaker badge, or smartwatch that exposes this BLE GATT service works directly with Trackk's mobile app companion module, regardless of screen size, shape, or MCU. All `v0.3.x` and `v0.4.x` fields are additive and optional so earlier senders and third-party devices remain fully compatible.
 
 ## 1. BLE GATT Service & Advertising
 
@@ -106,13 +106,20 @@ Devices with a speaker may accept raw `16 kHz` mono 4-bit IMA-ADPCM clips stream
 { "t": "ping" }
 { "t": "pmu" }
 { "t": "pmu_reset_gauge" }
+{ "t": "storage" }
+{ "t": "sd_probe" }
+{ "t": "memo_pull", "id": 14 }
+{ "t": "memo_ack", "id": 14, "ok": 1 }
+{ "t": "coach_txt", "q": "How did my heel edge look?", "txt": "Run 5 heel median was 31 deg vs 38 deg toe. Sink hips earlier on heel entry." }
 { "t": "run_next" }
 { "t": "vol", "v": 65, "m": 0 }
 { "t": "bright", "dim": 1 }
 { "t": "flip", "on": 1 }
+{ "t": "net", "on": 0 }
 ```
 
 `vol.m` audio modes: `0` = `VOICE`, `1` = `CHIME`, `2` = `MUTE`.
+`net.on` Coach voice recognition mode: `0` = `OFFLINE` (strictly on-device default), `1` = `ONLINE` (cloud-assisted speech recognition with automatic offline fallback).
 
 ## 5. Charm -> Phone Messages (`TX 7a4c0004` & USB Serial)
 
@@ -121,7 +128,7 @@ Devices with a speaker may accept raw `16 kHz` mono 4-bit IMA-ADPCM clips stream
 ```json
 {
   "t": "hello",
-  "fw": "0.3.2",
+  "fw": "0.4.0",
   "name": "Trackk Charm",
   "board": "waveshare-s3-amoled-206",
   "shape": "rect",
@@ -174,3 +181,56 @@ Emitted on boot and in response to `{ "t": "pmu" }` or `{ "t": "pmu_reset_gauge"
 ```
 
 Supported `cmd` values: `"pause"`, `"resume"`, `"end_run"`, `"speak"`. The Trackk reference firmware requires a **2.0-second press-and-hold** on screen before emitting remote recording commands.
+
+### `storage` (Internal LittleFS & optional MicroSD Pro Vault telemetry, `v0.4.0`)
+
+Emitted on boot, on `ping`, after memo saves/syncs, and in response to `{ "t": "storage" }` or `{ "t": "sd_probe" }`:
+
+```json
+{
+  "t": "storage",
+  "mic": 1,
+  "lfs": 1,
+  "freeKb": 19420,
+  "sd": 1,
+  "sdMb": 30436,
+  "memos": 4,
+  "q": 1
+}
+```
+
+`q` is the count of unsynced offline voice memos waiting in the LittleFS spool.
+
+### Voice Memo & Ask Coach Uplink (`v0.4.0`)
+
+When linked and idle, the Charm offers the oldest unsynced memo from its LittleFS spool over `TX 7a4c0004`:
+
+1. **Offer (Charm -> Phone JSON):**
+   ```json
+   { "t": "memo_start", "id": 14, "ord": 5, "mode": "memo", "tag": "snow", "dur": 12400, "bytes": 99200, "crc": 305419896 }
+   ```
+   `mode` is `"memo"` (Run Logger voice lap) or `"coach"` (offline Ask Coach question). `tag` is `"none"`, `"snow"`, `"carve"`, `"gear"`, or `"line"`. `crc` is IEEE 802.3 CRC-32 over the raw `16 kHz` 4-bit IMA-ADPCM payload.
+2. **Pull (Phone -> Charm JSON):** `{ "t": "memo_pull", "id": 14 }`.
+3. **Binary ADPCM Notify Frames (Charm -> Phone on `TX 7a4c0004`, paced `12 ms` apart):**
+   ```
+   [0xAE, seq_lo, seq_hi, ...ima_adpcm_bytes]
+   ```
+   Because every JSON notification begins with `{` (`0x7B`), magic byte `0xAE` unambiguously separates binary uplink audio chunks from JSON events.
+4. **End & Verify (Charm -> Phone JSON):** `{ "t": "memo_end", "id": 14, "crc": 305419896 }`.
+5. **Acknowledge (Phone -> Charm JSON):** `{ "t": "memo_ack", "id": 14, "ok": 1 }` marks memo `14` synced in LittleFS (while retaining local replay and MicroSD `.wav` mirror). On `ok: 0` or disconnect, the Charm keeps it queued and retries automatically.
+
+### `coach_tap` (1-Tap Offline Ask Coach shortcut, `v0.4.0`)
+
+```json
+{ "t": "coach_tap", "topic": "compare" }
+```
+
+Supported `topic` values: `"compare"` (`VS PREV`), `"edges"` (`EDGES`), `"day"` (`DAY BEST`). The phone computes the answer locally from live/recent `RunReportV1` stats, sends `{ "t": "coach_txt", ... }`, and streams the spoken reply over `Audio 7a4c0003` (`[0xAD, flags, ...adpcm]`).
+
+### `net` (Bidirectional Offline / Online Coach voice mode sync, `v0.4.0`)
+
+```json
+{ "t": "net", "on": 0 }
+```
+
+Emitted on boot, on `ping`, and whenever the rider taps the Pane 4 `OFFLINE` / `ONLINE` toggle on the Charm. Sent from Phone -> Charm when toggled in the companion screen. Kept as an 18-byte message separate from `hello` so `hello` stays `<= 241` bytes under a 247-byte ATT MTU (`244`-byte payload cap).

@@ -216,7 +216,7 @@ class CharmTouchImu {
     return ev;
   }
 
-  // Returns: 0=none, 1=short click (next screen), 2=long hold (speak run)
+  // Returns: 0=none, 1=short click (next screen / stop memo), 2=1s hold (speak run), 3=double-click (voice memo)
   uint8_t pollBootButton() {
     bool pressed = (digitalRead(BTN_BOOT_PIN) == LOW);
     uint32_t now = millis();
@@ -224,16 +224,28 @@ class CharmTouchImu {
       bootDown_ = true;
       bootLongFired_ = false;
       bootDownAtMs_ = now;
-    } else if (pressed && bootDown_ && !bootLongFired_) {
+      if (bootSinglePending_ && (now - bootLastReleaseMs_ <= 280)) {
+        bootSinglePending_ = false;
+        bootDoubleConsumed_ = true;
+        return 3;
+      }
+      bootDoubleConsumed_ = false;
+    } else if (pressed && bootDown_ && !bootLongFired_ && !bootDoubleConsumed_) {
       if (now - bootDownAtMs_ >= 1000) {
         bootLongFired_ = true;
+        bootSinglePending_ = false;
         return 2;
       }
     } else if (!pressed && bootDown_) {
       bootDown_ = false;
-      if (!bootLongFired_ && (now - bootDownAtMs_ >= 35)) {
-        return 1;
+      if (!bootLongFired_ && !bootDoubleConsumed_ && (now - bootDownAtMs_ >= 35)) {
+        bootSinglePending_ = true;
+        bootLastReleaseMs_ = now;
       }
+      bootDoubleConsumed_ = false;
+    } else if (!pressed && bootSinglePending_ && (now - bootLastReleaseMs_ > 280)) {
+      bootSinglePending_ = false;
+      return 1;
     }
     return 0;
   }
@@ -335,7 +347,10 @@ class CharmTouchImu {
 
   bool bootDown_ = false;
   bool bootLongFired_ = false;
+  bool bootSinglePending_ = false;
+  bool bootDoubleConsumed_ = false;
   uint32_t bootDownAtMs_ = 0;
+  uint32_t bootLastReleaseMs_ = 0;
 
   float ax_ = 0.0f, ay_ = 0.0f, az_ = 1.0f;
   bool wasUpright_ = true;

@@ -10,6 +10,13 @@
 #define CHARM_TOUCH_FT3168 0
 #define CHARM_TOUCH_CST9217 1
 
+#define CHARM_MIC_ES7210 1
+#define CHARM_MIC_ES8311 2
+
+#define CHARM_SD_NONE 0
+#define CHARM_SD_SPI 1
+#define CHARM_SD_SDMMC_1BIT 2
+
 #if defined(CHARM_BOARD_WAVESHARE_18)
 #include "boards/waveshare_s3_amoled_18.h"
 #elif defined(CHARM_BOARD_WAVESHARE_175C)
