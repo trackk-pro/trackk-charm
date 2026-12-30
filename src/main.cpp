@@ -586,9 +586,13 @@ static void applyIncomingJson(const char* raw, size_t len) {
     bool ok = (doc["ok"] | 0) != 0;
     if ((gUplinkPhase == UPLINK_WAIT_ACK || gUplinkPhase == UPLINK_OFFERED) && ackId == gUplinkMeta.id) {
       if (ok && gUplinkPhase == UPLINK_WAIT_ACK) {
+        bool wasCoach = (gUplinkMeta.mode == VOICE_MODE_COACH);
         gVault.markMemoSynced(ackId);
         refreshVoiceVaultCounts();
         resetUplinkState(250);
+        if (wasCoach && gCoachVoiceTimeoutAtMs != 0) {
+          gCoachVoiceTimeoutAtMs = millis() + COACH_VOICE_REPLY_TIMEOUT_MS;
+        }
         gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
       } else if (!ok) {
         gLastUplinkTriedId = ackId;
@@ -850,15 +854,19 @@ void loop() {
     gLastCoachReplyWasStream = true;
   }
 
-  if (gCoachVoiceTimeoutAtMs != 0 && (int32_t)(now - gCoachVoiceTimeoutAtMs) >= 0) {
-    gCoachVoiceTimeoutAtMs = 0;
-    if (gVoice.mode == VOICE_MODE_COACH && !gAudio.isRecording()) {
-      strlcpy(gVoice.coachQuestion, "NO PHONE REPLY", sizeof(gVoice.coachQuestion));
-      strlcpy(gVoice.coachReply,
-              "Check Trackk Bluetooth and Mic permission on phone, or tap a chip below.",
-              sizeof(gVoice.coachReply));
-      gAudio.playTone(392, 65);
-      gDirty = true;
+  if (gCoachVoiceTimeoutAtMs != 0) {
+    if (gUplinkPhase != UPLINK_IDLE && gUplinkMeta.mode == VOICE_MODE_COACH) {
+      gCoachVoiceTimeoutAtMs = now + COACH_VOICE_REPLY_TIMEOUT_MS;
+    } else if ((int32_t)(now - gCoachVoiceTimeoutAtMs) >= 0) {
+      gCoachVoiceTimeoutAtMs = 0;
+      if (gVoice.mode == VOICE_MODE_COACH && !gAudio.isRecording()) {
+        strlcpy(gVoice.coachQuestion, "NO PHONE REPLY", sizeof(gVoice.coachQuestion));
+        strlcpy(gVoice.coachReply,
+                "Check Trackk Bluetooth and Mic permission on phone, or tap a chip below.",
+                sizeof(gVoice.coachReply));
+        gAudio.playTone(392, 65);
+        gDirty = true;
+      }
     }
   }
 
@@ -1102,8 +1110,9 @@ void loop() {
           gVoice.mode = VOICE_MODE_MEMO;
           gAudio.playTone(660, 35);
         } else {
+          bool alreadyCoach = (gVoice.mode == VOICE_MODE_COACH);
           gVoice.mode = VOICE_MODE_COACH;
-          if (isShowingCoachReplyCard()) {
+          if (alreadyCoach && isShowingCoachReplyCard()) {
             gVoice.coachQuestion[0] = '\0';
             gVoice.coachReply[0] = '\0';
             gCoachVoiceTimeoutAtMs = 0;

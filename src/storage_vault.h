@@ -252,7 +252,7 @@ class CharmStorageVault {
   bool nextUnsyncedMemo(CharmMemoMeta& out, uint32_t skipId = 0, uint32_t afterId = 0) const {
     for (int i = (int)index_.count - 1; i >= 0; i--) {
       if (!index_.items[i].synced && index_.items[i].mode == VOICE_MODE_COACH &&
-          index_.items[i].id != skipId) {
+          index_.items[i].id != skipId && index_.items[i].id != afterId) {
         out = index_.items[i];
         return true;
       }
