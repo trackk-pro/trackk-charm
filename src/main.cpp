@@ -1043,10 +1043,11 @@ void loop() {
             gPuckStartedRec = gAudio.isRecording();
           }
         }
-      } else if (gPuckStartedRec && gAudio.isRecording()) {
+      } else if (gPuckStartedRec && gAudio.isRecording() && (now - gPuckDownAtMs) < 450) {
         int16_t dx = gInput.touchX() - gPuckStartX;
         int16_t dy = gInput.touchY() - gPuckStartY;
-        if (gInput.hasScrolled() || abs(dx) >= 32 || abs(dy) >= 32) {
+        bool swipeDrag = (abs(dx) >= 58 && abs(dx) * 10 > abs(dy) * 13);
+        if (gInput.hasScrolled() || swipeDrag) {
           gAudio.cancelCapture();
           gVoice.recording = false;
           gVoice.micLevel = 0;
@@ -1067,7 +1068,7 @@ void loop() {
       bool isSwipeOrScroll =
           (tev.kind == GESTURE_SWIPE_LEFT || tev.kind == GESTURE_SWIPE_RIGHT ||
            tev.kind == GESTURE_SCROLL_Y);
-      if (isSwipeOrScroll) {
+      if (isSwipeOrScroll && pressMs < 450) {
         if (startedThisPress && gAudio.isRecording()) {
           gAudio.cancelCapture();
           gVoice.recording = false;

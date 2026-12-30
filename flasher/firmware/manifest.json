@@ -38,8 +38,8 @@
         {
           "offset": 65536,
           "path": "firmware/waveshare-s3-amoled-206/firmware.bin",
-          "size": 1149264,
-          "sha256": "52d25874fe5b9aa3d88ffe60f7a0778a0505a747cf0cab967da1a51c51440b32"
+          "size": 1149296,
+          "sha256": "78630460a41b10010ae256f148c42f154cdd7587c7ee76cc78097e76fac54d3a"
         }
       ]
     },
@@ -77,8 +77,8 @@
         {
           "offset": 65536,
           "path": "firmware/waveshare-s3-amoled-18/firmware.bin",
-          "size": 1181568,
-          "sha256": "5138e5a09a809dc654a0a7c4c70a12505092c7843c54ee3c8260518c332fc977"
+          "size": 1181600,
+          "sha256": "bf13f40e236752bdc84228932ae31de18eb2fc8632f7e536a65366d56226fe76"
         }
       ]
     },
@@ -116,8 +116,8 @@
         {
           "offset": 65536,
           "path": "firmware/waveshare-s3-amoled-175c/firmware.bin",
-          "size": 1105040,
-          "sha256": "bd6c3b4213edf5a58795ce22490c78650f45e738ed5a73feb31c0ab658436ba7"
+          "size": 1105104,
+          "sha256": "97d2f60263ac442fdf1a0240ba6df0a7e5538b94abcb797e97dbfbb150842a99"
         }
       ]
     }
