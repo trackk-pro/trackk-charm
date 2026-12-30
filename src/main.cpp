@@ -81,7 +81,36 @@ static uint32_t gUplinkLastStepMs = 0;
 static uint32_t gUplinkPhaseStartMs = 0;
 static uint32_t gUplinkBackoffUntilMs = 0;
 static uint8_t gUplinkNotifyRetries = 0;
-static uint32_t gPendingSdMirrorMemoId = 0;
+static uint32_t gLastUplinkTriedId = 0;
+static constexpr uint8_t kSdMirrorQueueCap = 8;
+static uint32_t gSdMirrorQueue[kSdMirrorQueueCap] = {};
+static uint8_t gSdMirrorCount = 0;
+
+static void enqueueSdMirror(uint32_t id) {
+  if (id == 0) return;
+  for (uint8_t i = 0; i < gSdMirrorCount; i++) {
+    if (gSdMirrorQueue[i] == id) return;
+  }
+  if (gSdMirrorCount >= kSdMirrorQueueCap) {
+    uint32_t flushId = gSdMirrorQueue[0];
+    for (uint8_t i = 0; i + 1 < gSdMirrorCount; i++) {
+      gSdMirrorQueue[i] = gSdMirrorQueue[i + 1];
+    }
+    gSdMirrorCount--;
+    gVault.mirrorMemoByIdToSd(flushId);
+  }
+  gSdMirrorQueue[gSdMirrorCount++] = id;
+}
+
+static uint32_t popSdMirror() {
+  if (gSdMirrorCount == 0) return 0;
+  uint32_t id = gSdMirrorQueue[0];
+  for (uint8_t i = 0; i + 1 < gSdMirrorCount; i++) {
+    gSdMirrorQueue[i] = gSdMirrorQueue[i + 1];
+  }
+  gSdMirrorCount--;
+  return id;
+}
 
 static CharmRunData& activeRun() {
   return gRuns[gRunIdx < gRunCount ? gRunIdx : 0];
@@ -134,7 +163,10 @@ static void startVoiceCapture() {
   if (!gHw.micOk || gAudio.isRecording()) return;
   markActive();
   gVoice.showQuickTags = false;
-  gPendingTagMemoId = 0;
+  if (gPendingTagMemoId > 0) {
+    enqueueSdMirror(gPendingTagMemoId);
+    gPendingTagMemoId = 0;
+  }
   gAudio.playTone(784, 45);
   delay(65);
   if (gAudio.startCapture()) {
@@ -179,7 +211,7 @@ static void finishVoiceCapture(bool allowQuickTag) {
   } else {
     gPendingTagMemoId = 0;
     gVoice.showQuickTags = false;
-    gPendingSdMirrorMemoId = memoId;
+    enqueueSdMirror(memoId);
     gUplinkBackoffUntilMs = 0;
   }
   gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
@@ -196,7 +228,7 @@ static void applyQuickTagAndClose(uint8_t tag) {
   gVoice.showQuickTags = false;
   gVoice.quickTagRemainMs = 0;
   if (finalizedId > 0) {
-    gPendingSdMirrorMemoId = finalizedId;
+    enqueueSdMirror(finalizedId);
   }
   gUplinkBackoffUntilMs = 0;
   gDirty = true;
@@ -242,6 +274,9 @@ static void resetUplinkState(uint32_t backoffMs = 0) {
 }
 
 static void pumpBleMemoUplink(uint32_t now) {
+  if (!gHw.bleConnected) {
+    gLastUplinkTriedId = 0;
+  }
   if (!gHw.bleConnected || gAudio.isRecording()) {
     if (gUplinkPhase != UPLINK_IDLE) {
       resetUplinkState(2000);
@@ -253,7 +288,7 @@ static void pumpBleMemoUplink(uint32_t now) {
     if (gVoice.showQuickTags) return;
     if ((int32_t)(now - gUplinkBackoffUntilMs) < 0) return;
     CharmMemoMeta next{};
-    if (!gVault.nextUnsyncedMemo(next, gPendingTagMemoId)) return;
+    if (!gVault.nextUnsyncedMemo(next, gPendingTagMemoId, gLastUplinkTriedId)) return;
 
     gUplinkMeta = next;
     gUplinkOffset = 0;
@@ -281,7 +316,9 @@ static void pumpBleMemoUplink(uint32_t now) {
 
   if (gUplinkPhase == UPLINK_OFFERED) {
     if (now - gUplinkPhaseStartMs > 6000) {
-      resetUplinkState(15000);
+      gLastUplinkTriedId = gUplinkMeta.id;
+      uint32_t backoff = (gVault.otherUnsyncedCount(gUplinkMeta.id, gPendingTagMemoId) > 0) ? 500 : 15000;
+      resetUplinkState(backoff);
     }
     return;
   }
@@ -333,7 +370,9 @@ static void pumpBleMemoUplink(uint32_t now) {
 
   if (gUplinkPhase == UPLINK_WAIT_ACK) {
     if (now - gUplinkPhaseStartMs > 12000) {
-      resetUplinkState(10000);
+      gLastUplinkTriedId = gUplinkMeta.id;
+      uint32_t backoff = (gVault.otherUnsyncedCount(gUplinkMeta.id, gPendingTagMemoId) > 0) ? 500 : 10000;
+      resetUplinkState(backoff);
     }
   }
 }
@@ -441,14 +480,16 @@ static void applyIncomingJson(const char* raw, size_t len) {
   if (strcmp(t, "memo_ack") == 0) {
     uint32_t ackId = doc["id"] | 0UL;
     bool ok = (doc["ok"] | 0) != 0;
-    if (gUplinkPhase == UPLINK_WAIT_ACK && ackId == gUplinkMeta.id) {
-      if (ok) {
+    if ((gUplinkPhase == UPLINK_WAIT_ACK || gUplinkPhase == UPLINK_OFFERED) && ackId == gUplinkMeta.id) {
+      if (ok && gUplinkPhase == UPLINK_WAIT_ACK) {
         gVault.markMemoSynced(ackId);
         refreshVoiceVaultCounts();
         resetUplinkState(250);
         gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
-      } else {
-        resetUplinkState(6000);
+      } else if (!ok) {
+        gLastUplinkTriedId = ackId;
+        uint32_t backoff = (gVault.otherUnsyncedCount(ackId, gPendingTagMemoId) > 0) ? 350 : 10000;
+        resetUplinkState(backoff);
       }
     }
     return;
@@ -966,10 +1007,11 @@ void loop() {
   }
 
   // 5. Deferred SD WAV mirror (runs after Quick-Tag window closes so UI renders instantly & filename carries tag)
-  if (gPendingSdMirrorMemoId > 0 && !gAudio.isRecording() && !gVoice.showQuickTags && !gDirty) {
-    uint32_t mirrorId = gPendingSdMirrorMemoId;
-    gPendingSdMirrorMemoId = 0;
-    gVault.mirrorMemoByIdToSd(mirrorId);
+  if (gSdMirrorCount > 0 && !gAudio.isRecording() && !gVoice.showQuickTags && !gDirty) {
+    uint32_t mirrorId = popSdMirror();
+    if (mirrorId > 0) {
+      gVault.mirrorMemoByIdToSd(mirrorId);
+    }
   }
 
   // 6. Pump non-blocking BLE voice memo spool uplink

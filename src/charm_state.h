@@ -66,15 +66,19 @@ struct CharmVoiceUiState {
   char coachReply[MAX_COACH_TEXT] = "";
 };
 
-inline uint32_t charmCrc32(const uint8_t* data, size_t len) {
-  uint32_t crc = 0xFFFFFFFFUL;
+inline uint32_t charmCrc32Update(uint32_t state, const uint8_t* data, size_t len) {
+  uint32_t crc = state;
   for (size_t i = 0; i < len; i++) {
     crc ^= data[i];
     for (int b = 0; b < 8; b++) {
       crc = (crc & 1UL) ? ((crc >> 1) ^ 0xEDB88320UL) : (crc >> 1);
     }
   }
-  return ~crc;
+  return crc;
+}
+
+inline uint32_t charmCrc32(const uint8_t* data, size_t len) {
+  return ~charmCrc32Update(0xFFFFFFFFUL, data, len);
 }
 
 struct CharmSettings {

@@ -2,9 +2,11 @@
 #include <Arduino.h>
 #include <FS.h>
 #include <LittleFS.h>
+#include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include "charm_config.h"
 #include "charm_state.h"
@@ -74,8 +76,8 @@ class CharmStorageVault {
   // Safe non-blocking probe: guarded by sdMutex_ so Core 0 audio never races unmount/remount.
   bool probeSdCard(CharmHwStatus& hw) {
     if (!lockSd()) return false;
-    sdOk_ = false;
-    sdVoiceMask_ = 0;
+    sdOk_.store(false, std::memory_order_release);
+    sdVoiceMask_.store(0, std::memory_order_release);
     hw.sdOk = false;
     hw.sdTotalMb = 0;
 
@@ -88,12 +90,12 @@ class CharmStorageVault {
     sdSpi_.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
     if (SD.begin(SD_CS_PIN, sdSpi_, 16000000)) {
       if (SD.cardType() != CARD_NONE) {
-        sdOk_ = true;
         sdMountedOnce_ = true;
         hw.sdOk = true;
         hw.sdTotalMb = (uint32_t)(SD.cardSize() / (1024ULL * 1024ULL));
         ensureSdDirs(SD);
         scanSdCustomVoices(SD);
+        sdOk_.store(true, std::memory_order_release);
       } else {
         SD.end();
       }
@@ -106,12 +108,12 @@ class CharmStorageVault {
     SD_MMC.setPins(SD_MMC_CLK_PIN, SD_MMC_CMD_PIN, SD_MMC_D0_PIN);
     if (SD_MMC.begin("/sdcard", true, false, 20000, 5)) {
       if (SD_MMC.cardType() != CARD_NONE) {
-        sdOk_ = true;
         sdMountedOnce_ = true;
         hw.sdOk = true;
         hw.sdTotalMb = (uint32_t)(SD_MMC.cardSize() / (1024ULL * 1024ULL));
         ensureSdDirs(SD_MMC);
         scanSdCustomVoices(SD_MMC);
+        sdOk_.store(true, std::memory_order_release);
       } else {
         SD_MMC.end();
       }
@@ -119,19 +121,14 @@ class CharmStorageVault {
 #else
     (void)hw;
 #endif
-    bool ok = sdOk_;
+    bool ok = sdOk_.load(std::memory_order_acquire);
     unlockSd();
     return ok;
   }
 
   bool isLfsOk() const { return lfsOk_; }
 
-  bool isSdOk() {
-    if (!lockSd()) return false;
-    bool ok = sdOk_;
-    unlockSd();
-    return ok;
-  }
+  bool isSdOk() const { return sdOk_.load(std::memory_order_acquire); }
 
   uint16_t totalMemoCount() const { return index_.count; }
 
@@ -193,11 +190,11 @@ class CharmStorageVault {
 
   // Deferred SD WAV mirror called after Quick-Tag window closes so UI stays instant & filename includes tag.
   void mirrorMemoByIdToSd(uint32_t id) {
-    if (!lfsOk_ || id == 0) return;
+    if (!lfsOk_ || id == 0 || !sdOk_.load(std::memory_order_acquire)) return;
     CharmMemoMeta meta{};
     if (!findMemoById(id, meta)) return;
     if (!lockSd()) return;
-    if (!sdOk_) {
+    if (!sdOk_.load(std::memory_order_relaxed)) {
       unlockSd();
       return;
     }
@@ -240,7 +237,14 @@ class CharmStorageVault {
     return false;
   }
 
-  bool nextUnsyncedMemo(CharmMemoMeta& out, uint32_t skipId = 0) const {
+  bool nextUnsyncedMemo(CharmMemoMeta& out, uint32_t skipId = 0, uint32_t afterId = 0) const {
+    for (uint8_t i = 0; i < index_.count; i++) {
+      if (!index_.items[i].synced && index_.items[i].id != skipId &&
+          index_.items[i].id > afterId) {
+        out = index_.items[i];
+        return true;
+      }
+    }
     for (uint8_t i = 0; i < index_.count; i++) {
       if (!index_.items[i].synced && index_.items[i].id != skipId) {
         out = index_.items[i];
@@ -248,6 +252,15 @@ class CharmStorageVault {
       }
     }
     return false;
+  }
+
+  uint16_t otherUnsyncedCount(uint32_t excludeId1, uint32_t excludeId2 = 0) const {
+    uint16_t n = 0;
+    for (uint8_t i = 0; i < index_.count; i++) {
+      uint32_t id = index_.items[i].id;
+      if (!index_.items[i].synced && id != excludeId1 && id != excludeId2) n++;
+    }
+    return n;
   }
 
   size_t readMemoChunk(uint32_t id, size_t offset, uint8_t* dst, size_t maxLen) {
@@ -279,8 +292,8 @@ class CharmStorageVault {
     size_t written = f.write(adpcm, bytes);
     f.close();
     refreshLfsStats(hw);
-    if (written == bytes && lockSd()) {
-      if (sdOk_) mirrorCoachToSd(adpcm, bytes);
+    if (written == bytes && sdOk_.load(std::memory_order_acquire) && lockSd()) {
+      if (sdOk_.load(std::memory_order_relaxed)) mirrorCoachToSd(adpcm, bytes);
       unlockSd();
     }
     return written == bytes;
@@ -302,8 +315,8 @@ class CharmStorageVault {
   }
 
   void archiveRunJsonToSd(uint16_t runOrd, const char* rawJson, size_t len) {
-    if (!rawJson || len == 0 || !lockSd()) return;
-    if (sdOk_) {
+    if (!rawJson || len == 0 || !sdOk_.load(std::memory_order_acquire) || !lockSd()) return;
+    if (sdOk_.load(std::memory_order_relaxed)) {
       FS* fs = activeSdFs();
       if (fs) {
         char path[64];
@@ -319,12 +332,17 @@ class CharmStorageVault {
     unlockSd();
   }
 
-  // Called from Core 0 audio task: strictly serialized against Core 1 probeSdCard() via sdMutex_.
+  // Called from Core 0 audio task: lock-free fast-path skips sdMutex_ when no SD clip exists.
   size_t loadCustomVoiceClip(uint8_t clipId, uint8_t* dst, size_t dstCap) {
     if (clipId >= 64 || !dst || dstCap == 0) return 0;
+    if (!sdOk_.load(std::memory_order_acquire) ||
+        ((sdVoiceMask_.load(std::memory_order_acquire) & (1ULL << clipId)) == 0)) {
+      return 0;
+    }
     if (!lockSd()) return 0;
     size_t got = 0;
-    if (sdOk_ && ((sdVoiceMask_ & (1ULL << clipId)) != 0)) {
+    if (sdOk_.load(std::memory_order_relaxed) &&
+        ((sdVoiceMask_.load(std::memory_order_relaxed) & (1ULL << clipId)) != 0)) {
       FS* fs = activeSdFs();
       if (fs) {
         char path[48];
@@ -353,9 +371,9 @@ class CharmStorageVault {
 
   FS* activeSdFs() {
 #if CHARM_SD_MODE == CHARM_SD_SPI
-    return sdOk_ ? &SD : nullptr;
+    return sdOk_.load(std::memory_order_relaxed) ? &SD : nullptr;
 #elif CHARM_SD_MODE == CHARM_SD_SDMMC_1BIT
-    return sdOk_ ? &SD_MMC : nullptr;
+    return sdOk_.load(std::memory_order_relaxed) ? &SD_MMC : nullptr;
 #else
     return nullptr;
 #endif
@@ -370,9 +388,12 @@ class CharmStorageVault {
   }
 
   void scanSdCustomVoices(FS& fs) {
-    sdVoiceMask_ = 0;
+    uint64_t mask = 0;
     File dir = fs.open("/trackk/voices");
-    if (!dir || !dir.isDirectory()) return;
+    if (!dir || !dir.isDirectory()) {
+      sdVoiceMask_.store(0, std::memory_order_release);
+      return;
+    }
     for (File entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
       if (!entry.isDirectory()) {
         const char* nm = entry.name();
@@ -381,12 +402,13 @@ class CharmStorageVault {
         char* endPtr = nullptr;
         long id = strtol(base, &endPtr, 10);
         if (endPtr && strcmp(endPtr, ".adp") == 0 && id >= 0 && id < 64) {
-          sdVoiceMask_ |= (1ULL << (uint8_t)id);
+          mask |= (1ULL << (uint8_t)id);
         }
       }
       entry.close();
     }
     dir.close();
+    sdVoiceMask_.store(mask, std::memory_order_release);
   }
 
   void mirrorCoachToSd(const uint8_t* adpcm, size_t bytes) {
@@ -488,26 +510,45 @@ class CharmStorageVault {
   bool tryLoadIndexFile(const char* path) {
     File f = LittleFS.open(path, FILE_READ);
     if (!f) return false;
-    MemoIndexBlob tmp{};
-    bool ok = (f.read((uint8_t*)&tmp, sizeof(tmp)) == sizeof(tmp)) &&
-              (tmp.magic == kIndexMagic) && (tmp.count <= kMaxMemos);
+    MemoIndexBlob* tmp = (MemoIndexBlob*)malloc(sizeof(MemoIndexBlob));
+    if (!tmp) {
+      f.close();
+      return false;
+    }
+    memset(tmp, 0, sizeof(MemoIndexBlob));
+    bool ok = (f.read((uint8_t*)tmp, sizeof(MemoIndexBlob)) == sizeof(MemoIndexBlob)) &&
+              (tmp->magic == kIndexMagic) && (tmp->count <= kMaxMemos);
     f.close();
     if (ok) {
-      index_ = tmp;
+      index_ = *tmp;
     }
+    free(tmp);
     return ok;
+  }
+
+  void insertRecoveredMemoSorted(const CharmMemoMeta& meta) {
+    if (index_.count >= kMaxMemos) return;
+    uint8_t pos = index_.count;
+    while (pos > 0 && index_.items[pos - 1].id > meta.id) {
+      index_.items[pos] = index_.items[pos - 1];
+      pos--;
+    }
+    index_.items[pos] = meta;
+    index_.count++;
   }
 
   void loadIndexAndRecoverOrphans() {
     memset(&index_, 0, sizeof(index_));
     index_.magic = kIndexMagic;
-    if (!tryLoadIndexFile("/memos/index.bin")) {
-      if (tryLoadIndexFile("/memos/index.tmp")) {
-        LittleFS.rename("/memos/index.tmp", "/memos/index.bin");
-      }
+    bool loadedIndex = tryLoadIndexFile("/memos/index.bin");
+    if (!loadedIndex && tryLoadIndexFile("/memos/index.tmp")) {
+      LittleFS.rename("/memos/index.tmp", "/memos/index.bin");
+      loadedIndex = true;
     }
 
-    // Reconcile /memos/ directory: preserve monotonic nextId and remove unindexed orphan .adp files.
+    // Reconcile /memos/ directory:
+    // - If a valid index loaded, unindexed m_<id>.adp files are uncommitted partial writes -> remove.
+    // - If both index files failed validation, re-index valid .adp memos instead of deleting rider audio.
     uint32_t maxFileId = index_.nextId;
     File dir = LittleFS.open("/memos");
     if (dir && dir.isDirectory()) {
@@ -521,12 +562,47 @@ class CharmStorageVault {
             unsigned long fid = strtoul(base + 2, &endPtr, 10);
             if (endPtr && strcmp(endPtr, ".adp") == 0 && fid > 0) {
               if (fid > maxFileId) maxFileId = (uint32_t)fid;
-              CharmMemoMeta dummy{};
-              if (!findMemoById((uint32_t)fid, dummy)) {
-                char orphanPath[40];
-                snprintf(orphanPath, sizeof(orphanPath), "/memos/%s", base);
+              if (loadedIndex) {
+                CharmMemoMeta dummy{};
+                if (!findMemoById((uint32_t)fid, dummy)) {
+                  char orphanPath[40];
+                  snprintf(orphanPath, sizeof(orphanPath), "/memos/%s", base);
+                  entry.close();
+                  LittleFS.remove(orphanPath);
+                  continue;
+                }
+              } else {
+                size_t sz = entry.size();
+                if (sz < 1000 || sz > 245760) {
+                  char badPath[40];
+                  snprintf(badPath, sizeof(badPath), "/memos/%s", base);
+                  entry.close();
+                  LittleFS.remove(badPath);
+                  continue;
+                }
+                uint32_t crcState = 0xFFFFFFFFUL;
+                uint8_t buf[128];
+                size_t totalRead = 0;
+                while (true) {
+                  size_t got = entry.read(buf, sizeof(buf));
+                  if (got == 0) break;
+                  crcState = charmCrc32Update(crcState, buf, got);
+                  totalRead += got;
+                }
                 entry.close();
-                LittleFS.remove(orphanPath);
+                if (totalRead == sz) {
+                  CharmMemoMeta recovered{};
+                  recovered.id = (uint32_t)fid;
+                  recovered.runOrd = 0;
+                  recovered.durMs = (uint16_t)min<uint32_t>(
+                      60000UL, (uint32_t)((sz * 2UL * 1000UL) / AUDIO_SAMPLE_RATE));
+                  recovered.bytes = (uint32_t)sz;
+                  recovered.crc32 = ~crcState;
+                  recovered.mode = VOICE_MODE_MEMO;
+                  recovered.quickTag = QTAG_NONE;
+                  recovered.synced = 0;
+                  insertRecoveredMemoSorted(recovered);
+                }
                 continue;
               }
             }
@@ -536,7 +612,7 @@ class CharmStorageVault {
       }
       dir.close();
     }
-    if (maxFileId > index_.nextId) {
+    if (maxFileId > index_.nextId || (!loadedIndex && index_.count > 0)) {
       index_.nextId = maxFileId;
       saveIndex();
     }
@@ -588,9 +664,9 @@ class CharmStorageVault {
   }
 
   bool lfsOk_ = false;
-  bool sdOk_ = false;
+  std::atomic<bool> sdOk_{false};
   bool sdMountedOnce_ = false;
-  uint64_t sdVoiceMask_ = 0;
+  std::atomic<uint64_t> sdVoiceMask_{0};
   SemaphoreHandle_t sdMutex_ = nullptr;
   MemoIndexBlob index_{};
 #if CHARM_SD_MODE == CHARM_SD_SPI
