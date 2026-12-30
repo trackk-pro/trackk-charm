@@ -1124,18 +1124,39 @@ class CharmDisplayUi {
       canvas_->setCursor(cb.x + 14, cb.y + 15);
       canvas_->print(hdr);
 
-      canvas_->drawFastHLine(cb.x + 12, cb.y + 42, cb.w - 24, COL_BORDER);
+      canvas_->drawFastHLine(cb.x + 12, cb.y + 44, cb.w - 24, COL_BORDER);
 
       uint8_t charsPerLine = (uint8_t)constrain((cb.w - 28) / 12, 18, 30);
       CoachWrappedLines wrapped = wrapCoachText(voice.coachReply, charsPerLine);
-      int lineStep = (cb.h >= 200) ? 24 : 22;
-      int maxLines = max(1, (cb.h - 54) / lineStep);
+      int lineStep = (cb.h >= 200) ? 24 : 21;
+      int maxLines = max(1, (cb.h - 68) / lineStep);
       canvas_->setTextSize(2);
       canvas_->setTextColor(COL_WHITE);
-      for (int r = 0; r < maxLines && r < (int)wrapped.count; r++) {
-        canvas_->setCursor(cb.x + 14, cb.y + 50 + r * lineStep);
-        canvas_->print(wrapped.lines[r]);
+      int shown = min<int>(maxLines, (int)wrapped.count);
+      for (int r = 0; r < shown; r++) {
+        canvas_->setCursor(cb.x + 14, cb.y + 52 + r * lineStep);
+        if (r == shown - 1 && (int)wrapped.count > maxLines) {
+          char ell[36];
+          strlcpy(ell, wrapped.lines[r], sizeof(ell));
+          size_t n = strlen(ell);
+          size_t cap = min<size_t>((size_t)charsPerLine, sizeof(ell) - 1);
+          if (n + 3 > cap && cap >= 3) {
+            n = cap - 3;
+          }
+          ell[n] = '.';
+          ell[n + 1] = '.';
+          ell[n + 2] = '.';
+          ell[n + 3] = '\0';
+          canvas_->print(ell);
+        } else {
+          canvas_->print(wrapped.lines[r]);
+        }
       }
+      canvas_->setTextSize(1);
+      canvas_->setTextColor(COL_DIM);
+      const char* dismissHint = "TAP CARD FOR MIC PUCK";
+      canvas_->setCursor(cb.x + (cb.w - (int)strlen(dismissHint) * 6) / 2, cb.y + cb.h - 12);
+      canvas_->print(dismissHint);
     } else {
       const int cx = layout_.memoRingCx;
       const int cy = layout_.memoRingCy;

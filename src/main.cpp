@@ -67,6 +67,7 @@ static uint32_t gPendingTagMemoId = 0;
 static uint32_t gQuickTagStartMs = 0;
 static uint8_t gLastCoachChip = 0xFF;
 static bool gLastCoachReplyWasStream = false;
+static volatile bool gCoachStreamPacketSeen = false;
 static uint32_t gCoachFallbackAtMs = 0;
 static uint8_t gCoachFallbackChip = 0xFF;
 static constexpr uint32_t COACH_PHONE_REPLY_TIMEOUT_MS = 3200;
@@ -255,14 +256,13 @@ static void populateLocalCoachCard(int chip) {
     if (cur.toeEdgeMedDeg > 0.5f || cur.heelEdgeMedDeg > 0.5f) {
       snprintf(
           gVoice.coachReply, sizeof(gVoice.coachReply),
-          "%s. Toe med %.0f deg vs Heel %.0f deg (peak %.0f deg). %s.",
+          "%s. Toe %.0f / Heel %.0f deg (pk %.0f). %s.",
           insight.headline, cur.toeEdgeMedDeg, cur.heelEdgeMedDeg, cur.peakEdgeDeg, insight.detail);
     } else {
       snprintf(
           gVoice.coachReply, sizeof(gVoice.coachReply),
-          "%s. Toe %.1fG vs Heel %.1fG, sym %d%% (%uT/%uH). %s.",
-          insight.headline, insight.toeAvgG, insight.heelAvgG, insight.symmetryPct,
-          (unsigned)cur.toeCount, (unsigned)cur.heelCount, insight.detail);
+          "%s. Toe %.1fG / Heel %.1fG, sym %d%%. %s.",
+          insight.headline, insight.toeAvgG, insight.heelAvgG, insight.symmetryPct, insight.detail);
     }
   } else if (chip == 2) {
     strlcpy(gVoice.coachQuestion, "DAY BEST", sizeof(gVoice.coachQuestion));
@@ -273,7 +273,7 @@ static void populateLocalCoachCard(int chip) {
     const CharmRunData& best = gRuns[bestIdx];
     snprintf(
         gVoice.coachReply, sizeof(gVoice.coachReply),
-        "Run %u (%s) led at %.1f %s, %u turns, peak %.1fG across %u saved runs.",
+        "Run %u (%s) %.1f %s, %u turns, %.1fG (%u saved).",
         (unsigned)best.ordinal, best.trail, best.topSpeedKmh * scale, unit,
         (unsigned)best.turnCount, best.peakG, (unsigned)gRunCount);
   } else {
@@ -315,7 +315,7 @@ static void replaySavedVoiceAudio() {
   if (!sReplayScratch) return;
   size_t len = 0;
   if (gVoice.mode == VOICE_MODE_COACH) {
-    if (gLastCoachReplyWasStream) {
+    if (gLastCoachReplyWasStream || gLastCoachChip == 0xFF) {
       len = gVault.loadLatestCoachReply(sReplayScratch, CharmAudioCoach::kStreamCap);
     }
     if (len > 0) {
@@ -578,8 +578,9 @@ static void applyIncomingJson(const char* raw, size_t len) {
     gVoice.hasCoachReply = (gVoice.coachReply[0] != '\0') || gVault.hasSavedCoachReply();
     gVoice.mode = VOICE_MODE_COACH;
     gPage = 4;
-    if (gCoachFallbackAtMs != 0) {
-      gCoachFallbackAtMs = millis() + 2600;
+    if (gVoice.coachReply[0] != '\0') {
+      gCoachFallbackAtMs = 0;
+      gCoachFallbackChip = 0xFF;
     }
     gDirty = true;
     return;
@@ -761,6 +762,7 @@ void setup() {
   // 4. Two-layer Storage (internal LittleFS + optional hot-detected MicroSD Pro Vault)
   gVault.begin(gHw);
   refreshVoiceVaultCounts();
+  gLastCoachReplyWasStream = gVault.hasSavedCoachReply();
 
   // 5. Audio Codec (ES8311 + ES7210 dual-mic ADC on Core 1 I2C, full-duplex I2S on Core 0)
   gHw.audioOk = gAudio.begin(Wire, gSettings.volumePct, (CharmAudioMode)gSettings.audioMode);
@@ -774,9 +776,7 @@ void setup() {
       applyIncomingJson,
       [](const uint8_t* data, size_t len) {
         if (len >= 5 && data[0] == 0xAD) {
-          gCoachFallbackAtMs = 0;
-          gCoachFallbackChip = 0xFF;
-          gLastCoachReplyWasStream = true;
+          gCoachStreamPacketSeen = true;
         }
         gAudio.receiveStreamPacket(data, len);
       });
@@ -812,6 +812,13 @@ void loop() {
       resetUplinkState(0);
     }
     gDirty = true;
+  }
+
+  if (gCoachStreamPacketSeen) {
+    gCoachStreamPacketSeen = false;
+    gCoachFallbackAtMs = 0;
+    gCoachFallbackChip = 0xFF;
+    gLastCoachReplyWasStream = true;
   }
 
   // Archive incoming streamed Coach voice replies to LittleFS + optional MicroSD
@@ -1055,6 +1062,11 @@ void loop() {
         } else {
           startVoiceCapture();
         }
+      } else if (isShowingCoachReplyCard() && ui.hitCoachReplyBox(tev.x, tev.y)) {
+        gVoice.coachQuestion[0] = '\0';
+        gVoice.coachReply[0] = '\0';
+        gAudio.playTone(540, 24);
+        gDirty = true;
       } else if (!gAudio.isRecording() && ui.hitVoiceModePill(tev.x, tev.y)) {
         gVoice.mode = (gVoice.mode == VOICE_MODE_MEMO) ? VOICE_MODE_COACH : VOICE_MODE_MEMO;
         gAudio.playTone(gVoice.mode == VOICE_MODE_COACH ? 820 : 660, 35);

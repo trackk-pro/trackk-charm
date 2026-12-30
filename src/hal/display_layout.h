@@ -157,15 +157,19 @@ struct CharmLayout {
 
   CharmRect coachAskMicRect() const {
     return {
-        (int16_t)(coachReplyBox.x + coachReplyBox.w - 86),
-        (int16_t)(coachReplyBox.y + 8),
-        78,
-        28,
+        (int16_t)(coachReplyBox.x + coachReplyBox.w - 94),
+        (int16_t)(coachReplyBox.y + 6),
+        86,
+        34,
     };
   }
 
   bool hitCoachAskMic(int16_t px, int16_t py) const {
-    return coachAskMicRect().contains(px, py, 10);
+    return coachAskMicRect().contains(px, py, 12);
+  }
+
+  bool hitCoachReplyBox(int16_t px, int16_t py) const {
+    return coachReplyBox.contains(px, py, 4);
   }
 
   bool hitReplayBtn(int16_t px, int16_t py) const {
