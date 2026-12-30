@@ -14,6 +14,69 @@ enum CharmAudioMode : uint8_t {
   AUDIO_MODE_MUTE = 2,
 };
 
+enum CharmVoiceMode : uint8_t {
+  VOICE_MODE_MEMO = 0,
+  VOICE_MODE_COACH = 1,
+};
+
+enum CharmQuickTag : uint8_t {
+  QTAG_NONE = 0,
+  QTAG_SNOW = 1,
+  QTAG_CARVE = 2,
+  QTAG_GEAR = 3,
+  QTAG_LINE = 4,
+};
+
+inline const char* quickTagSlug(uint8_t tag) {
+  switch (tag) {
+    case QTAG_SNOW: return "snow";
+    case QTAG_CARVE: return "carve";
+    case QTAG_GEAR: return "gear";
+    case QTAG_LINE: return "line";
+    default: return "none";
+  }
+}
+
+inline const char* quickTagLabel(uint8_t tag) {
+  switch (tag) {
+    case QTAG_SNOW: return "SNOW";
+    case QTAG_CARVE: return "CARVE";
+    case QTAG_GEAR: return "GEAR";
+    case QTAG_LINE: return "LINE";
+    default: return "NONE";
+  }
+}
+
+struct CharmVoiceUiState {
+  CharmVoiceMode mode = VOICE_MODE_MEMO;
+  bool recording = false;
+  uint32_t recElapsedMs = 0;
+  uint8_t micLevel = 0;
+  uint8_t windCutPct = 0;
+  bool showQuickTags = false;
+  uint32_t quickTagRemainMs = 0;
+  uint8_t lastTag = QTAG_NONE;
+  uint16_t unsyncedCount = 0;
+  uint16_t totalMemoCount = 0;
+  uint16_t lastMemoDurSec = 0;
+  bool syncing = false;
+  uint8_t syncPct = 0;
+  bool hasCoachReply = false;
+  char coachQuestion[64] = "";
+  char coachReply[MAX_COACH_TEXT] = "";
+};
+
+inline uint32_t charmCrc32(const uint8_t* data, size_t len) {
+  uint32_t crc = 0xFFFFFFFFUL;
+  for (size_t i = 0; i < len; i++) {
+    crc ^= data[i];
+    for (int b = 0; b < 8; b++) {
+      crc = (crc & 1UL) ? ((crc >> 1) ^ 0xEDB88320UL) : (crc >> 1);
+    }
+  }
+  return ~crc;
+}
+
 struct CharmSettings {
   uint8_t volumePct = 65;
   uint8_t audioMode = AUDIO_MODE_VOICE;
@@ -82,8 +145,13 @@ struct CharmHwStatus {
   bool touchOk = false;
   bool imuOk = false;
   bool audioOk = false;
+  bool micOk = false;
+  bool lfsOk = false;
+  bool sdOk = false;
   bool bleOk = false;
   bool bleConnected = false;
+  uint32_t lfsFreeKb = 0;
+  uint32_t sdTotalMb = 0;
   int batteryPct = 100;
   bool usbVbus = true;
   bool battConnected = false;

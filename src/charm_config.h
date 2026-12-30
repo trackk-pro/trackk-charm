@@ -5,8 +5,9 @@
 // Trackk "The Charm" firmware config and protocol constants.
 // Inspired by Paul O'Brien (@paulobrien / MoDaCo) and his Waveshare Muse Gadget work.
 
-#define CHARM_FW_VERSION "0.3.2"
+#define CHARM_FW_VERSION "0.4.0"
 #define CHARM_DEVICE_NAME "Trackk Charm"
+#define CHARM_NUM_PAGES 5
 
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_VOLUME_DEFAULT 65

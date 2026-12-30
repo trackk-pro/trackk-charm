@@ -70,6 +70,12 @@ class CharmBleUsbLink {
     }
   }
 
+  bool sendBinaryNotify(const uint8_t* data, size_t len) {
+    if (!txChar_ || !connected_ || !data || len == 0) return false;
+    txChar_->setValue(data, len);
+    return txChar_->notify();
+  }
+
   void sendHello(const CharmHwStatus& hw, const CharmSettings& settings, uint8_t savedRuns) {
     JsonDocument doc;
     doc["t"] = "hello";
@@ -119,6 +125,30 @@ class CharmBleUsbLink {
     JsonDocument doc;
     doc["t"] = "act";
     doc["cmd"] = cmd;
+    String out;
+    serializeJson(doc, out);
+    sendJson(out);
+  }
+
+  void sendStorageStatus(const CharmHwStatus& hw, uint16_t memos, uint16_t unsynced) {
+    JsonDocument doc;
+    doc["t"] = "storage";
+    doc["mic"] = hw.micOk ? 1 : 0;
+    doc["lfs"] = hw.lfsOk ? 1 : 0;
+    doc["freeKb"] = hw.lfsFreeKb;
+    doc["sd"] = hw.sdOk ? 1 : 0;
+    doc["sdMb"] = hw.sdTotalMb;
+    doc["memos"] = memos;
+    doc["q"] = unsynced;
+    String out;
+    serializeJson(doc, out);
+    sendJson(out);
+  }
+
+  void sendCoachTap(const char* topic) {
+    JsonDocument doc;
+    doc["t"] = "coach_tap";
+    doc["topic"] = topic;
     String out;
     serializeJson(doc, out);
     sendJson(out);

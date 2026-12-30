@@ -138,6 +138,7 @@ class CharmDisplayUi {
       const CharmRecState& rec,
       const CharmHwStatus& hw,
       const CharmSettings& settings,
+      const CharmVoiceUiState& voice,
       bool speaking,
       uint8_t audioLevel,
       TrackLensMode trackLens,
@@ -148,7 +149,7 @@ class CharmDisplayUi {
 
     drawTopChrome(hw, settings);
 
-    switch (page % 4) {
+    switch (page % CHARM_NUM_PAGES) {
       case 0:
         drawSpeedHeroPage(run, runIdx, runCount, settings, speaking, audioLevel);
         break;
@@ -158,12 +159,15 @@ class CharmDisplayUi {
       case 2:
         drawMoveGraphPage(run, coachScrollLine);
         break;
-      default:
+      case 3:
         drawGloveControlPage(rec, hw, settings, runCount, holdMs);
+        break;
+      default:
+        drawVoiceCoachPage(hw, voice, speaking, audioLevel);
         break;
     }
 
-    drawPageDots(page % 4);
+    drawPageDots(page % CHARM_NUM_PAGES);
     applyFlip180IfNeeded();
     canvas_->flush();
   }
@@ -262,7 +266,7 @@ class CharmDisplayUi {
   void drawPageDots(uint8_t activePage) {
     const int cy = layout_.dotsY;
     const int startX = layout_.dotsStartX;
-    for (uint8_t i = 0; i < 4; i++) {
+    for (uint8_t i = 0; i < CHARM_NUM_PAGES; i++) {
       int cx = startX + i * 20;
       if (i == activePage) {
         canvas_->fillRoundRect(cx - 8, cy - 4, 16, 8, 4, COL_EMERALD);
@@ -1003,6 +1007,225 @@ class CharmDisplayUi {
     canvas_->setTextColor(COL_MUTED);
     canvas_->setCursor(cr.x + 14, cr.y + cr.h - (cr.h >= 78 ? 16 : 14));
     canvas_->print(cr.w < 300 ? "Thx Paul O'Brien / PWR 2.5s" : "Thx Paul O'Brien - PWR 2.5s OFF");
+  }
+
+  // SCREEN 4: DUAL-MIC CHAIRLIFT VOICE MEMO + 5s QUICK-TAGS + OFFLINE ASK COACH
+  void drawVoiceCoachPage(
+      const CharmHwStatus& hw,
+      const CharmVoiceUiState& voice,
+      bool speaking,
+      uint8_t audioLevel) {
+    const bool coachMode = (voice.mode == VOICE_MODE_COACH);
+    const uint16_t modeAccent = coachMode ? COL_SWITCH : COL_EMERALD;
+
+    // Top-left mode toggle pill: VOICE MEMO <-> ASK COACH
+    const CharmRect& mp = layout_.voiceModePill;
+    canvas_->fillRoundRect(mp.x, mp.y, mp.w, mp.h, 14, COL_CARD_HI);
+    canvas_->drawRoundRect(mp.x, mp.y, mp.w, mp.h, 14, modeAccent);
+    const char* modeLbl = coachMode ? "ASK COACH" : "VOICE MEMO";
+    if (mp.w < 176) modeLbl = coachMode ? "COACH" : "MEMO";
+    canvas_->setTextSize(2);
+    canvas_->setTextColor(modeAccent);
+    canvas_->setCursor(mp.x + (mp.w - (int)strlen(modeLbl) * 12) / 2, mp.y + (mp.h - 14) / 2);
+    canvas_->print(modeLbl);
+
+    // Top-right storage & offline queue pill (tappable to re-probe MicroSD)
+    const CharmRect& sp = layout_.storagePill;
+    char stTxt[20];
+    uint16_t stCol = hw.sdOk ? COL_EMERALD : COL_TOE;
+    if (voice.syncing) {
+      snprintf(stTxt, sizeof(stTxt), "SYNC %u%%", (unsigned)voice.syncPct);
+      stCol = COL_AMBER;
+    } else if (voice.unsyncedCount > 0) {
+      snprintf(stTxt, sizeof(stTxt), "%s Q:%u", hw.sdOk ? "SD" : "FL", (unsigned)voice.unsyncedCount);
+      stCol = COL_AMBER;
+    } else if (hw.sdOk) {
+      strlcpy(stTxt, sp.w >= 160 ? "SD VAULT" : "SD OK", sizeof(stTxt));
+      stCol = COL_EMERALD;
+    } else {
+      unsigned freeMb = (unsigned)((hw.lfsFreeKb + 512U) / 1024U);
+      snprintf(stTxt, sizeof(stTxt), "%uM FLASH", freeMb);
+      stCol = COL_TOE;
+    }
+    canvas_->fillRoundRect(sp.x, sp.y, sp.w, sp.h, 14, COL_CARD);
+    canvas_->drawRoundRect(sp.x, sp.y, sp.w, sp.h, 14, stCol);
+    canvas_->setTextSize(2);
+    canvas_->setTextColor(stCol);
+    canvas_->setCursor(sp.x + (sp.w - (int)strlen(stTxt) * 12) / 2, sp.y + (sp.h - 14) / 2);
+    canvas_->print(stTxt);
+
+    // Tier 2: 5-second post-memo 2x2 glove Quick-Tag overlay
+    if (voice.showQuickTags && !voice.recording) {
+      int barX = layout_.qtagRects[0].x;
+      int barW = (layout_.qtagRects[1].x + layout_.qtagRects[1].w) - barX;
+      int barY = mp.y + mp.h + 5;
+      float frac = constrain((float)voice.quickTagRemainMs / 5000.0f, 0.0f, 1.0f);
+      canvas_->fillRoundRect(barX, barY, barW, 7, 3, COL_CARD_HI);
+      canvas_->fillRoundRect(barX, barY, max(6, (int)lroundf(barW * frac)), 7, 3, COL_EMERALD);
+
+      static const char* kTagNames[4] = {"SNOW", "CARVE", "GEAR", "LINE"};
+      static const char* kTagSubs[4] = {"CONDITION", "TURN TECH", "BOARD/SET", "TRAIL/RUN"};
+      const uint16_t kTagCols[4] = {COL_TOE, COL_EMERALD, COL_AMBER, COL_HEEL};
+      for (int i = 0; i < 4; i++) {
+        const CharmRect& qr = layout_.qtagRects[i];
+        canvas_->fillRoundRect(qr.x, qr.y, qr.w, qr.h, 18, COL_CARD_HI);
+        canvas_->drawRoundRect(qr.x, qr.y, qr.w, qr.h, 18, kTagCols[i]);
+        canvas_->setTextSize(3);
+        canvas_->setTextColor(kTagCols[i]);
+        int tw = (int)strlen(kTagNames[i]) * 18;
+        canvas_->setCursor(qr.x + (qr.w - tw) / 2, qr.y + qr.h / 2 - 20);
+        canvas_->print(kTagNames[i]);
+        canvas_->setTextSize(2);
+        canvas_->setTextColor(COL_MUTED);
+        int sw = (int)strlen(kTagSubs[i]) * 12;
+        canvas_->setCursor(qr.x + (qr.w - sw) / 2, qr.y + qr.h / 2 + 12);
+        canvas_->print(kTagSubs[i]);
+      }
+
+      const CharmRect& rb = layout_.replayBtn;
+      canvas_->fillRoundRect(rb.x, rb.y, rb.w, rb.h, 22, COL_CARD);
+      canvas_->drawRoundRect(rb.x, rb.y, rb.w, rb.h, 22, COL_BORDER);
+      char skipBuf[28];
+      snprintf(skipBuf, sizeof(skipBuf), "SAVED %us - TAP TAG", (unsigned)voice.lastMemoDurSec);
+      canvas_->setTextSize(2);
+      canvas_->setTextColor(COL_WHITE);
+      canvas_->setCursor(rb.x + (rb.w - (int)strlen(skipBuf) * 12) / 2, rb.y + (rb.h - 14) / 2);
+      canvas_->print(skipBuf);
+      return;
+    }
+
+    // Center giant glove puck (Hold-to-Talk OR Tap-Latch OR Double-Click BOOT)
+    const int cx = layout_.memoRingCx;
+    const int cy = layout_.memoRingCy;
+    const int rOut = layout_.memoRingROuter;
+    const int rIn = layout_.memoRingRInner;
+
+    uint16_t ringCol = voice.recording ? COL_RED : (hw.micOk ? modeAccent : COL_DIM);
+    uint16_t fillCol = voice.recording ? COL_RED_DK : COL_CARD;
+    canvas_->fillCircle(cx, cy, rIn + 4, fillCol);
+    drawArcBand(cx, cy, rOut, rIn, -90.0f, 270.0f, COL_BORDER);
+
+    if (voice.recording) {
+      float recFrac = constrain((float)voice.recElapsedMs / 30000.0f, 0.02f, 1.0f);
+      drawArcBand(cx, cy, rOut, rIn, -90.0f, -90.0f + recFrac * 360.0f, COL_RED);
+
+      // Live dual-mic VU bars inside upper half of puck
+      int vuBase = 8 + (voice.micLevel / 3);
+      for (int i = 0; i < 7; i++) {
+        int dist = abs(i - 3);
+        int h = constrain(vuBase - dist * 5 + (int)((millis() / 55 + i * 5) % 10), 6, 42);
+        int bx = cx - 42 + i * 13;
+        canvas_->fillRoundRect(bx, cy - 28 - h / 2, 8, h, 4, (i % 2 == 0) ? COL_RED : COL_AMBER);
+      }
+
+      char timeBuf[16];
+      snprintf(timeBuf, sizeof(timeBuf), "%02us / 30s", (unsigned)(voice.recElapsedMs / 1000UL));
+      canvas_->setTextSize(2);
+      canvas_->setTextColor(COL_WHITE);
+      canvas_->setCursor(cx - (int)strlen(timeBuf) * 6, cy + 4);
+      canvas_->print(timeBuf);
+
+      char windBuf[18];
+      if (voice.windCutPct >= 5) {
+        snprintf(windBuf, sizeof(windBuf), "WIND -%u%%", (unsigned)voice.windCutPct);
+      } else {
+        strlcpy(windBuf, "DUAL MIC", sizeof(windBuf));
+      }
+      canvas_->setTextColor(COL_TOE);
+      canvas_->setCursor(cx - (int)strlen(windBuf) * 6, cy + 28);
+      canvas_->print(windBuf);
+    } else {
+      drawArcBand(cx, cy, rOut, rIn, -90.0f, 270.0f, ringCol);
+      // Crisp microphone icon
+      canvas_->fillRoundRect(cx - 10, cy - 48, 20, 32, 10, ringCol);
+      canvas_->drawCircle(cx, cy - 24, 17, ringCol);
+      canvas_->fillRect(cx - 18, cy - 44, 37, 20, fillCol);
+      canvas_->fillRoundRect(cx - 10, cy - 48, 20, 32, 10, ringCol);
+      canvas_->drawFastVLine(cx, cy - 7, 10, ringCol);
+      canvas_->drawFastHLine(cx - 10, cy + 3, 21, ringCol);
+
+      const char* line1 = !hw.micOk ? "NO MIC" : (coachMode ? "HOLD / TAP" : "HOLD / TAP");
+      const char* line2 = !hw.micOk ? "CHECK HW" : (coachMode ? "ASK COACH" : "TO RECORD");
+      canvas_->setTextSize(2);
+      canvas_->setTextColor(COL_WHITE);
+      canvas_->setCursor(cx - (int)strlen(line1) * 6, cy + 12);
+      canvas_->print(line1);
+      canvas_->setTextColor(ringCol);
+      canvas_->setCursor(cx - (int)strlen(line2) * 6, cy + 34);
+      canvas_->print(line2);
+    }
+
+    // Middle strip: Ask Coach 1-tap offline chips OR Memo offline status strip
+    if (coachMode) {
+      static const char* kChipLbl[3] = {"VS PREV", "EDGES", "DAY BEST"};
+      const uint16_t kChipCol[3] = {COL_TOE, COL_EMERALD, COL_AMBER};
+      for (int i = 0; i < 3; i++) {
+        const CharmRect& ch = layout_.coachChips[i];
+        canvas_->fillRoundRect(ch.x, ch.y, ch.w, ch.h, 14, COL_CARD_HI);
+        canvas_->drawRoundRect(ch.x, ch.y, ch.w, ch.h, 14, kChipCol[i]);
+        canvas_->setTextSize(2);
+        canvas_->setTextColor(COL_WHITE);
+        const char* txt = kChipLbl[i];
+        if (ch.w < 110 && i == 2) txt = "DAY";
+        canvas_->setCursor(ch.x + (ch.w - (int)strlen(txt) * 12) / 2, ch.y + (ch.h - 14) / 2);
+        canvas_->print(txt);
+      }
+    } else {
+      int infoY = layout_.coachChips[0].y + 8;
+      char subLine[36];
+      if (voice.recording) {
+        strlcpy(subLine, "TAP PUCK OR BOOT TO STOP", sizeof(subLine));
+      } else if (voice.totalMemoCount > 0) {
+        snprintf(subLine, sizeof(subLine), "%u SAVED - 2xBOOT QUICK REC", (unsigned)voice.totalMemoCount);
+      } else {
+        strlcpy(subLine, "OFFLINE SPOOL - 2xBOOT REC", sizeof(subLine));
+      }
+      canvas_->setTextSize(2);
+      canvas_->setTextColor(COL_MUTED);
+      int sw = (int)strlen(subLine) * 12;
+      int sx = max<int>(12, (layout_.w - sw) / 2);
+      canvas_->setCursor(sx, infoY);
+      canvas_->print(subLine);
+    }
+
+    // Bottom button: Local offline replay of latest memo or Coach answer
+    const CharmRect& rb = layout_.replayBtn;
+    bool canReplay = coachMode ? voice.hasCoachReply : (voice.totalMemoCount > 0);
+    uint16_t rbBorder = speaking ? COL_EMERALD : (canReplay ? modeAccent : COL_BORDER);
+    canvas_->fillRoundRect(rb.x, rb.y, rb.w, rb.h, 22, speaking ? COL_EMERALD_DK : COL_CARD_HI);
+    canvas_->drawRoundRect(rb.x, rb.y, rb.w, rb.h, 22, rbBorder);
+
+    int midY = rb.y + rb.h / 2;
+    if (speaking) {
+      int eqStartX = rb.x + 22;
+      for (int i = 0; i < 5; i++) {
+        int h = constrain(10 + (audioLevel / 4) + ((i % 2) ? 8 : -2), 8, rb.h - 24);
+        canvas_->fillRoundRect(eqStartX + i * 14, midY - h / 2, 8, h, 4, COL_EMERALD);
+      }
+      canvas_->setTextSize(2);
+      canvas_->setTextColor(COL_WHITE);
+      canvas_->setCursor(eqStartX + 82, midY - 8);
+      canvas_->print("PLAYING...");
+    } else {
+      char rTxt[28];
+      if (coachMode) {
+        if (voice.hasCoachReply && voice.coachReply[0] != '\0') {
+          strlcpy(rTxt, "REPLAY COACH REPLY", sizeof(rTxt));
+        } else {
+          strlcpy(rTxt, "TAP CHIP OR SPEAK", sizeof(rTxt));
+        }
+      } else {
+        if (voice.totalMemoCount > 0) {
+          snprintf(rTxt, sizeof(rTxt), "REPLAY MEMO (%us)", (unsigned)max<uint16_t>(1, voice.lastMemoDurSec));
+        } else {
+          strlcpy(rTxt, "NO MEMOS YET", sizeof(rTxt));
+        }
+      }
+      canvas_->setTextSize(2);
+      canvas_->setTextColor(canReplay ? COL_WHITE : COL_DIM);
+      canvas_->setCursor(rb.x + (rb.w - (int)strlen(rTxt) * 12) / 2, midY - 7);
+      canvas_->print(rTxt);
+    }
   }
 
   CharmLayout layout_{};

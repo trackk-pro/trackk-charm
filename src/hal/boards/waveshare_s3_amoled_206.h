@@ -42,3 +42,12 @@
 #define AUDIO_DOUT_PIN 40
 #define AUDIO_DIN_PIN 42
 #define AUDIO_PA_PIN 46
+
+#define CHARM_MIC_DRIVER CHARM_MIC_ES7210
+#define ES7210_I2C_ADDR 0x40
+
+#define CHARM_SD_MODE CHARM_SD_SPI
+#define SD_MOSI_PIN 1
+#define SD_SCK_PIN 2
+#define SD_MISO_PIN 3
+#define SD_CS_PIN 17

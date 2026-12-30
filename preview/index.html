@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>8791 · The Charm v0.3 Preview · 2026-12-28 07:10</title>
+  <title>8791 · The Charm v0.4.0 Dual-Mic &amp; Coach Studio · 2026-12-29 20:10</title>
   <style>
     :root {
       --bg: #060a12;
@@ -78,8 +78,8 @@
     .strip-hint { color: var(--muted); font-size: 12px; }
     .mini-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 14px;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
     }
     .mini-tile {
       background: #05080f;
@@ -212,38 +212,43 @@
 </head>
 <body>
   <header>
-    <h1>8791 · The Charm v0.3 Preview · 2026-12-28 07:10</h1>
+    <h1>8791 · The Charm v0.4.0 Dual-Mic &amp; Coach Studio · 2026-12-29 20:10</h1>
     <div class="hdr-right">
-      <span class="badge" id="buildBadge">v0.3.2 Interactive Mockup + Live Studio</span>
+      <span class="badge" id="buildBadge">v0.4.0 Dual-Mic + SD Vault + Offline Coach</span>
       <span class="badge warn" id="usbStatus">Device: Checking USB &amp; BLE...</span>
     </div>
   </header>
 
   <section class="strip-wrap">
     <div class="strip-head">
-      <h2>All 4 v0.3 Screens Side by Side</h2>
-      <span class="strip-hint">Click any pane to focus it below. Every control on the big bezel is interactive.</span>
+      <h2>All 5 v0.4.0 Screens Side by Side</h2>
+      <span class="strip-hint">Click any pane to focus it below. Pane 5 simulates Dual-Mic Voice Memos, 5s Glove Quick-Tags, and Offline Ask Coach.</span>
     </div>
     <div class="mini-grid">
       <div class="mini-tile active" id="miniWrap0" onclick="setPage(0)">
         <canvas id="mini0" width="410" height="502"></canvas>
-        <div class="mini-label">Pane 1 · Speed + Toe/Heel Edge</div>
-        <div class="mini-sub">50/50 split with Avg Speed &amp; Peak line</div>
+        <div class="mini-label">Pane 1 · Speed + Edge</div>
+        <div class="mini-sub">50/50 split with Avg &amp; Peak</div>
       </div>
       <div class="mini-tile" id="miniWrap1" onclick="setPage(1)">
         <canvas id="mini1" width="410" height="502"></canvas>
-        <div class="mini-label">Pane 2 · Turn Shape (64 pt)</div>
-        <div class="mini-sub">Corridor-detrended GPS+IMU zigzags</div>
+        <div class="mini-label">Pane 2 · Turn Shape</div>
+        <div class="mini-sub">64-pt GPS+IMU zigzags</div>
       </div>
       <div class="mini-tile" id="miniWrap2" onclick="setPage(2)">
         <canvas id="mini2" width="410" height="502"></canvas>
         <div class="mini-label">Pane 3 · How to Move</div>
-        <div class="mini-sub">Duration-width bars + scrollable Coach Cue</div>
+        <div class="mini-sub">Duration bars + Coach Cue</div>
       </div>
       <div class="mini-tile" id="miniWrap3" onclick="setPage(3)">
         <canvas id="mini3" width="410" height="502"></canvas>
         <div class="mini-label">Pane 4 · Glove Control</div>
-        <div class="mini-sub">2.0s Hold Ring + Volume/Mode + Sun/Dim</div>
+        <div class="mini-sub">2.0s Hold + Vol + PWR 2.5s</div>
+      </div>
+      <div class="mini-tile" id="miniWrap4" onclick="setPage(4)">
+        <canvas id="mini4" width="410" height="502"></canvas>
+        <div class="mini-label">Pane 5 · Voice &amp; Coach</div>
+        <div class="mini-sub">Dual-Mic + Tags + SD Vault</div>
       </div>
     </div>
   </section>
@@ -293,13 +298,19 @@
       </div>
 
       <div class="card">
-        <h2>Simulate Phone Ride State</h2>
+        <h2>Simulate Phone Ride State &amp; Pane 5 Dual-Mic Voice</h2>
         <div class="btn-row">
           <button onclick="setRecState('recording')">Recording Live</button>
           <button onclick="setRecState('lift')">On Chairlift</button>
           <button onclick="setRecState('paused')">Paused</button>
           <button onclick="setRecState('idle')">Idle</button>
           <button onclick="pingBoard()">Ping Hardware</button>
+        </div>
+        <div class="btn-row" style="margin-top:8px;">
+          <button class="primary" onclick="toggleVoiceMode()">Pane 5 Mode: VOICE MEMO / ASK COACH</button>
+          <button class="amber" onclick="toggleSimRecording()">Simulate Recording + Wind Cut</button>
+          <button class="accent" onclick="toggleSimQuickTags()">Preview 5s Quick-Tags</button>
+          <button onclick="toggleSimSdVault()">Storage: 20M FLASH / SD VAULT</button>
         </div>
       </div>
 
@@ -796,7 +807,7 @@
           rr(ctx, trackX, thumbY, 5, thumbH, 3, '#10d694');
         }
 
-      } else {
+      } else if (targetPage === 3) {
         // PANE 4: GLOVE CONTROL (IMU BUBBLE REMOVED -> VOLUME + MODE + BRIGHTNESS)
         const stMap = {
           recording: { txt: 'RECORDING LIVE', col: '#f43f5e' },
@@ -859,24 +870,117 @@
         // Footer credit + NVS saved runs count
         rr(ctx, 24, 382, 362, 84, 18, '#192335', '#2d3e58');
         ctx.fillStyle = '#10d694'; ctx.font = '800 15px system-ui';
-        ctx.fillText(`CHARM v0.3.2   SAVED ${PRESET_ORDER.length}/5 RUNS`, 40, 412);
+        ctx.fillText(`CHARM v0.4.0   SAVED ${PRESET_ORDER.length}/5 RUNS`, 40, 412);
         ctx.fillStyle = '#94a3b8'; ctx.font = '600 13.5px system-ui';
-        ctx.fillText("Thx Paul O'Brien / MoDaCo  (NVS + Auto-Sleep)", 40, 444);
+        ctx.fillText("Thx Paul O'Brien / MoDaCo  (PWR 2.5s OFF)", 40, 444);
+      } else {
+        // PANE 5: DUAL-MIC VOICE MEMO + 5s QUICK-TAGS + OFFLINE ASK COACH
+        const coachMode = (voiceMode === 'coach');
+        const accent = coachMode ? '#a78bfa' : '#10d694';
+        rr(ctx, 24, 56, 184, 40, 14, '#192335', accent, 1.8);
+        ctx.fillStyle = accent; ctx.font = '800 15px system-ui'; ctx.textAlign = 'center';
+        ctx.fillText(coachMode ? 'ASK COACH' : 'VOICE MEMO', 116, 82);
+
+        const stCol = simSdVault ? '#10d694' : '#38bdf8';
+        rr(ctx, 218, 56, 168, 40, 14, '#101622', stCol, 1.6);
+        ctx.fillStyle = stCol; ctx.font = '800 14px system-ui';
+        ctx.fillText(simSdVault ? 'SD VAULT' : '20M FLASH', 302, 82);
+
+        if (simQuickTags && !simRecording) {
+          rr(ctx, 24, 102, 362, 7, 3, '#192335');
+          rr(ctx, 24, 102, 260, 7, 3, '#10d694');
+          const tags = [
+            { x: 24, y: 114, n: 'SNOW', s: 'CONDITION', c: '#38bdf8' },
+            { x: 212, y: 114, n: 'CARVE', s: 'TURN TECH', c: '#10d694' },
+            { x: 24, y: 252, n: 'GEAR', s: 'BOARD/SET', c: '#fbbf24' },
+            { x: 212, y: 252, n: 'LINE', s: 'TRAIL/RUN', c: '#fb923c' },
+          ];
+          tags.forEach((t) => {
+            rr(ctx, t.x, t.y, 174, 126, 18, '#192335', t.c, 1.8);
+            ctx.fillStyle = t.c; ctx.font = '800 26px system-ui';
+            ctx.fillText(t.n, t.x + 87, t.y + 62);
+            ctx.fillStyle = '#94a3b8'; ctx.font = '700 14px system-ui';
+            ctx.fillText(t.s, t.x + 87, t.y + 92);
+          });
+          rr(ctx, 24, 392, 362, 74, 22, '#101622', '#2d3e58', 1.4);
+          ctx.fillStyle = '#fff'; ctx.font = '800 16px system-ui';
+          ctx.fillText('SAVED 12s - TAP TAG', 205, 435);
+          ctx.textAlign = 'left';
+        } else {
+          const cx = 205, cy = 222, rOut = 92;
+          ctx.fillStyle = simRecording ? '#5c1222' : '#101622';
+          ctx.beginPath(); ctx.arc(cx, cy, rOut, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#2d3e58'; ctx.lineWidth = 10;
+          ctx.beginPath(); ctx.arc(cx, cy, rOut, 0, Math.PI * 2); ctx.stroke();
+          ctx.strokeStyle = simRecording ? '#f43f5e' : accent; ctx.lineWidth = 10; ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.arc(cx, cy, rOut, -Math.PI / 2, simRecording ? -Math.PI / 2 + Math.PI * 0.85 : Math.PI * 1.5); ctx.stroke();
+
+          if (simRecording) {
+            for (let i = 0; i < 7; i++) {
+              const h = 14 + ((i === 3 ? 28 : i === 2 || i === 4 ? 20 : 10));
+              rr(ctx, cx - 44 + i * 14, cy - 30 - h / 2, 8, h, 4, i % 2 === 0 ? '#f43f5e' : '#fbbf24');
+            }
+            ctx.fillStyle = '#fff'; ctx.font = '800 20px system-ui';
+            ctx.fillText('08s / 30s', cx, cy + 16);
+            ctx.fillStyle = '#38bdf8'; ctx.font = '800 15px system-ui';
+            ctx.fillText('WIND -42%', cx, cy + 42);
+          } else {
+            rr(ctx, cx - 10, cy - 50, 20, 34, 10, accent);
+            ctx.strokeStyle = accent; ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.arc(cx, cy - 26, 18, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(cx, cy - 8); ctx.lineTo(cx, cy + 4); ctx.moveTo(cx - 10, cy + 4); ctx.lineTo(cx + 10, cy + 4); ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.font = '800 16px system-ui';
+            ctx.fillText('HOLD / TAP', cx, cy + 28);
+            ctx.fillStyle = accent; ctx.font = '800 16px system-ui';
+            ctx.fillText(coachMode ? 'ASK COACH' : 'TO RECORD', cx, cy + 50);
+          }
+
+          if (coachMode) {
+            const chips = [
+              { x: 24, t: 'VS PREV', c: '#38bdf8' },
+              { x: 148, t: 'EDGES', c: '#10d694' },
+              { x: 272, t: 'DAY BEST', c: '#fbbf24' },
+            ];
+            chips.forEach((c) => {
+              rr(ctx, c.x, 332, 114, 46, 14, '#192335', c.c, 1.5);
+              ctx.fillStyle = '#fff'; ctx.font = '800 15px system-ui';
+              ctx.fillText(c.t, c.x + 57, 360);
+            });
+          } else {
+            ctx.fillStyle = '#94a3b8'; ctx.font = '700 14px system-ui';
+            ctx.fillText('OFFLINE SPOOL - 2xBOOT QUICK REC', 205, 360);
+          }
+
+          rr(ctx, 24, 392, 362, 74, 22, '#192335', accent, 1.6);
+          ctx.fillStyle = '#fff'; ctx.font = '800 18px system-ui';
+          ctx.fillText(coachMode ? 'REPLAY COACH REPLY' : 'REPLAY MEMO (12s)', 205, 435);
+          ctx.textAlign = 'left';
+        }
       }
 
-      // Page dots
-      for (let i = 0; i < 4; i++) {
-        if (i === targetPage) rr(ctx, 175 + i * 20 - 8, 482, 16, 8, 4, '#10d694');
+      // Page dots (5 panes)
+      for (let i = 0; i < 5; i++) {
+        if (i === targetPage) rr(ctx, 165 + i * 20 - 8, 482, 16, 8, 4, '#10d694');
         else {
           ctx.fillStyle = '#52627a';
-          ctx.beginPath(); ctx.arc(175 + i * 20, 486, 4, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(165 + i * 20, 486, 4, 0, Math.PI * 2); ctx.fill();
         }
       }
     }
 
+    let voiceMode = 'memo';
+    let simRecording = false;
+    let simQuickTags = false;
+    let simSdVault = false;
+
+    function toggleVoiceMode() { voiceMode = voiceMode === 'memo' ? 'coach' : 'memo'; simQuickTags = false; page = 4; drawAll(); }
+    function toggleSimRecording() { simRecording = !simRecording; simQuickTags = false; page = 4; drawAll(); }
+    function toggleSimQuickTags() { simQuickTags = !simQuickTags; simRecording = false; voiceMode = 'memo'; page = 4; drawAll(); }
+    function toggleSimSdVault() { simSdVault = !simSdVault; page = 4; drawAll(); }
+
     function drawAll() {
       drawScreen(mainCanvas.getContext('2d'), page);
-      for (let p = 0; p < 4; p++) {
+      for (let p = 0; p < 5; p++) {
         const mc = document.getElementById('mini' + p);
         drawScreen(mc.getContext('2d'), p);
         document.getElementById('miniWrap' + p).classList.toggle('active', p === page);
@@ -1052,8 +1156,18 @@
         if (x >= 206 && y >= 250 && y <= 310) { stepVolume(-1); return; }
         if (x <= 250 && y >= 316 && y <= 374) { toggleWakeFlip(); return; }
         if (x > 250 && y >= 316 && y <= 374) { toggleDim(); return; }
+      } else if (page === 4) {
+        if (y >= 54 && y <= 98 && x <= 210) { toggleVoiceMode(); return; }
+        if (y >= 54 && y <= 98 && x > 210) { toggleSimSdVault(); return; }
+        if (simQuickTags) { simQuickTags = false; drawAll(); return; }
+        if (y >= 120 && y <= 320) {
+          if (simRecording) { simRecording = false; if (voiceMode === 'memo') simQuickTags = true; }
+          else { simRecording = true; }
+          drawAll();
+          return;
+        }
       }
-      setPage((page + 1) % 4);
+      setPage((page + 1) % 5);
     });
 
     mainCanvas.addEventListener('wheel', (e) => {

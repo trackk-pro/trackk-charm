@@ -68,6 +68,18 @@ struct CharmLayout {
   CharmRect brightCard;
   CharmRect creditCard;
 
+  // Screen 4: Dual-Mic Chairlift Voice Memo + Quick-Tags + Offline Ask Coach
+  CharmRect voiceModePill;
+  CharmRect storagePill;
+  int16_t memoRingCx;
+  int16_t memoRingCy;
+  int16_t memoRingROuter;
+  int16_t memoRingRInner;
+  CharmRect qtagRects[4];
+  CharmRect coachChips[3];
+  CharmRect coachReplyBox;
+  CharmRect replayBtn;
+
   bool hitTrailCard(int16_t px, int16_t py) const {
     return trailCard.contains(px, py, 6);
   }
@@ -113,6 +125,39 @@ struct CharmLayout {
     int32_t r = ringROuter + 10;
     return (dx * dx + dy * dy) <= (r * r);
   }
+
+  bool hitVoiceModePill(int16_t px, int16_t py) const {
+    return voiceModePill.contains(px, py, 8);
+  }
+
+  bool hitStoragePill(int16_t px, int16_t py) const {
+    return storagePill.contains(px, py, 8);
+  }
+
+  bool hitMemoRing(int16_t px, int16_t py) const {
+    int32_t dx = px - memoRingCx;
+    int32_t dy = py - memoRingCy;
+    int32_t r = memoRingROuter + 14;
+    return (dx * dx + dy * dy) <= (r * r);
+  }
+
+  int hitQuickTag(int16_t px, int16_t py) const {
+    for (int i = 0; i < 4; i++) {
+      if (qtagRects[i].contains(px, py, 6)) return i;
+    }
+    return -1;
+  }
+
+  int hitCoachChip(int16_t px, int16_t py) const {
+    for (int i = 0; i < 3; i++) {
+      if (coachChips[i].contains(px, py, 6)) return i;
+    }
+    return -1;
+  }
+
+  bool hitReplayBtn(int16_t px, int16_t py) const {
+    return replayBtn.contains(px, py, 8);
+  }
 };
 
 inline CharmLayout makeCharmLayout() {
@@ -129,7 +174,7 @@ inline CharmLayout makeCharmLayout() {
   L.batPill = {276, 34, 98, 28};
   L.chromeTextY = 41;
   L.dotsY = 442;
-  L.dotsStartX = 203;
+  L.dotsStartX = 193;
 
   L.trailCard = {66, 70, 334, 38};
   L.speedCard = {52, 116, 176, 154};
@@ -167,6 +212,22 @@ inline CharmLayout makeCharmLayout() {
   L.liftCard = {66, 298, 212, 46};
   L.brightCard = {284, 298, 116, 46};
   L.creditCard = {94, 354, 278, 66};
+
+  L.voiceModePill = {66, 70, 174, 36};
+  L.storagePill = {246, 70, 154, 36};
+  L.memoRingCx = 233;
+  L.memoRingCy = 212;
+  L.memoRingROuter = 84;
+  L.memoRingRInner = 73;
+  L.qtagRects[0] = {66, 122, 162, 102};
+  L.qtagRects[1] = {238, 122, 162, 102};
+  L.qtagRects[2] = {66, 234, 162, 102};
+  L.qtagRects[3] = {238, 234, 162, 102};
+  L.coachChips[0] = {66, 304, 106, 40};
+  L.coachChips[1] = {180, 304, 106, 40};
+  L.coachChips[2] = {294, 304, 106, 40};
+  L.coachReplyBox = {66, 114, 334, 182};
+  L.replayBtn = {96, 356, 274, 62};
 #elif LCD_WIDTH <= 380
   // Compact rectangular 368x448 (1.8") scaled layout.
   L.linkPill = {14, 12, 114, 28};
@@ -174,7 +235,7 @@ inline CharmLayout makeCharmLayout() {
   L.batPill = {232, 12, 122, 28};
   L.chromeTextY = 19;
   L.dotsY = 434;
-  L.dotsStartX = 154;
+  L.dotsStartX = 144;
 
   L.trailCard = {14, 48, 340, 38};
   L.speedCard = {14, 94, 165, 166};
@@ -212,6 +273,22 @@ inline CharmLayout makeCharmLayout() {
   L.liftCard = {14, 288, 214, 46};
   L.brightCard = {236, 288, 118, 46};
   L.creditCard = {14, 344, 340, 72};
+
+  L.voiceModePill = {14, 48, 176, 36};
+  L.storagePill = {198, 48, 156, 36};
+  L.memoRingCx = 184;
+  L.memoRingCy = 192;
+  L.memoRingROuter = 82;
+  L.memoRingRInner = 72;
+  L.qtagRects[0] = {14, 98, 164, 112};
+  L.qtagRects[1] = {190, 98, 164, 112};
+  L.qtagRects[2] = {14, 222, 164, 112};
+  L.qtagRects[3] = {190, 222, 164, 112};
+  L.coachChips[0] = {14, 294, 108, 42};
+  L.coachChips[1] = {130, 294, 108, 42};
+  L.coachChips[2] = {246, 294, 108, 42};
+  L.coachReplyBox = {14, 92, 340, 194};
+  L.replayBtn = {14, 348, 340, 66};
 #else
   // Canonical 410x502 (2.06") AMOLED layout.
   L.linkPill = {24, 16, 132, 30};
@@ -219,7 +296,7 @@ inline CharmLayout makeCharmLayout() {
   L.batPill = {274, 16, 112, 30};
   L.chromeTextY = 24;
   L.dotsY = 486;
-  L.dotsStartX = 175;
+  L.dotsStartX = 165;
 
   L.trailCard = {24, 56, 362, 42};
   L.speedCard = {24, 108, 175, 184};
@@ -257,6 +334,22 @@ inline CharmLayout makeCharmLayout() {
   L.liftCard = {24, 320, 224, 50};
   L.brightCard = {258, 320, 128, 50};
   L.creditCard = {24, 382, 362, 84};
+
+  L.voiceModePill = {24, 56, 184, 40};
+  L.storagePill = {218, 56, 168, 40};
+  L.memoRingCx = 205;
+  L.memoRingCy = 222;
+  L.memoRingROuter = 94;
+  L.memoRingRInner = 82;
+  L.qtagRects[0] = {24, 114, 174, 126};
+  L.qtagRects[1] = {212, 114, 174, 126};
+  L.qtagRects[2] = {24, 252, 174, 126};
+  L.qtagRects[3] = {212, 252, 174, 126};
+  L.coachChips[0] = {24, 332, 114, 46};
+  L.coachChips[1] = {148, 332, 114, 46};
+  L.coachChips[2] = {272, 332, 114, 46};
+  L.coachReplyBox = {24, 106, 362, 218};
+  L.replayBtn = {24, 392, 362, 74};
 #endif
   return L;
 }

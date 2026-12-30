@@ -9,9 +9,11 @@
 #include "charm_state.h"
 #include "display_ui.h"
 #include "pmu_axp2101.h"
+#include "storage_vault.h"
 #include "touch_imu.h"
 
-// Trackk "The Charm" v0.3.2 hardware-agnostic ESP32-S3 AMOLED firmware.
+// Trackk "The Charm" v0.4.0 hardware-agnostic ESP32-S3 AMOLED firmware.
+// Dual-mic chairlift voice memos + quick-tags + offline Ask Coach + 19.9 MB LittleFS + auto-SD Vault.
 // Inspired by Paul O'Brien (@paulobrien / MoDaCo) and his Waveshare Muse Gadget work.
 
 static constexpr uint32_t POCKET_SLEEP_BAT_MS = 30000;
@@ -20,6 +22,9 @@ static constexpr uint32_t AUTO_OFF_UNLINKED_MS = 30UL * 60UL * 1000UL;
 static constexpr uint16_t LOW_BAT_SHUTDOWN_MV = 3400;
 static constexpr int LOW_BAT_SHUTDOWN_PCT = 4;
 static constexpr uint8_t LOW_BAT_STRIKES_REQUIRED = 3;
+static constexpr uint32_t QUICK_TAG_WINDOW_MS = 5000;
+static constexpr uint32_t BLE_UPLINK_CHUNK_INTERVAL_MS = 12;
+static constexpr size_t BLE_UPLINK_CHUNK_PAYLOAD = 176;
 static constexpr uint8_t kVolSteps[5] = {0, 35, 55, 75, 95};
 
 static CharmPmu gPmu;
@@ -28,6 +33,7 @@ static CharmTouchImu gInput;
 static CharmAudioCoach gAudio;
 static CharmBleUsbLink gLink;
 static CharmPrefs gPrefs;
+static CharmStorageVault gVault;
 
 static CharmSettings gSettings;
 static CharmRunData gRuns[CharmPrefs::kMaxSavedRuns];
@@ -37,6 +43,7 @@ static bool gHasRealRuns = false;
 
 static CharmRecState gRec;
 static CharmHwStatus gHw;
+static CharmVoiceUiState gVoice;
 
 static uint8_t gPage = 0;
 static TrackLensMode gTrackLens = LENS_SPEED;
@@ -52,8 +59,37 @@ static uint8_t gLowBatStrikes = 0;
 static uint8_t gHoldBeepStep = 0;
 static bool gDirty = true;
 
+// Screen 5 voice memo capture & Quick-Tag state
+static bool gPuckTouchHeld = false;
+static bool gPuckStartedRec = false;
+static uint32_t gPuckDownAtMs = 0;
+static uint32_t gPendingTagMemoId = 0;
+static uint32_t gQuickTagStartMs = 0;
+
+// Non-blocking BLE memo uplink state machine
+enum UplinkPhase : uint8_t {
+  UPLINK_IDLE = 0,
+  UPLINK_OFFERED = 1,
+  UPLINK_STREAMING = 2,
+  UPLINK_WAIT_ACK = 3,
+};
+static UplinkPhase gUplinkPhase = UPLINK_IDLE;
+static CharmMemoMeta gUplinkMeta{};
+static uint32_t gUplinkOffset = 0;
+static uint16_t gUplinkSeq = 0;
+static uint32_t gUplinkLastStepMs = 0;
+static uint32_t gUplinkPhaseStartMs = 0;
+static uint32_t gUplinkBackoffUntilMs = 0;
+
 static CharmRunData& activeRun() {
   return gRuns[gRunIdx < gRunCount ? gRunIdx : 0];
+}
+
+static void refreshVoiceVaultCounts() {
+  gVoice.totalMemoCount = gVault.totalMemoCount();
+  gVoice.unsyncedCount = gVault.unsyncedMemoCount();
+  gVoice.lastMemoDurSec = gVault.latestMemoDurSec();
+  gVoice.hasCoachReply = gVault.hasSavedCoachReply() || (gVoice.coachReply[0] != '\0');
 }
 
 static uint8_t currentCoachMaxScroll() {
@@ -77,6 +113,12 @@ static void markActive() {
 }
 
 static void shutdownWithSplash(const char* title, const char* sub, uint16_t borderCol) {
+  if (gAudio.isRecording()) {
+    const uint8_t* tmp = nullptr;
+    size_t len = 0;
+    uint16_t dur = 0;
+    gAudio.stopCapture(tmp, len, dur);
+  }
   gAudio.stopSpeaking();
   gAudio.playTone(659, 80);
   gAudio.playTone(440, 120);
@@ -85,6 +127,197 @@ static void shutdownWithSplash(const char* title, const char* sub, uint16_t bord
   gUi.setScreenOn(false);
   delay(80);
   gPmu.powerOff();
+}
+
+static void startVoiceCapture() {
+  if (!gHw.micOk || gAudio.isRecording()) return;
+  markActive();
+  gVoice.showQuickTags = false;
+  gPendingTagMemoId = 0;
+  gAudio.playTone(784, 45);
+  delay(65);
+  if (gAudio.startCapture()) {
+    gVoice.recording = true;
+    gVoice.recElapsedMs = 0;
+    gVoice.micLevel = 0;
+    gVoice.windCutPct = 0;
+    gDirty = true;
+  }
+}
+
+static void finishVoiceCapture() {
+  const uint8_t* buf = nullptr;
+  size_t bytes = 0;
+  uint16_t durMs = 0;
+  bool ok = gAudio.stopCapture(buf, bytes, durMs);
+  gVoice.recording = false;
+  gVoice.micLevel = 0;
+  gDirty = true;
+
+  if (!ok || durMs < 550 || bytes < 1000) {
+    gAudio.playTone(392, 70);
+    return;
+  }
+
+  uint32_t memoId = gVault.saveMemo(
+      buf, bytes, durMs, activeRun().ordinal, (uint8_t)gVoice.mode, QTAG_NONE, gHw);
+  refreshVoiceVaultCounts();
+  gAudio.playTone(880, 60);
+
+  if (memoId > 0 && gVoice.mode == VOICE_MODE_MEMO) {
+    gPendingTagMemoId = memoId;
+    gVoice.showQuickTags = true;
+    gQuickTagStartMs = millis();
+    gVoice.quickTagRemainMs = QUICK_TAG_WINDOW_MS;
+  } else {
+    gPendingTagMemoId = 0;
+    gVoice.showQuickTags = false;
+    gUplinkBackoffUntilMs = 0;
+  }
+  gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
+}
+
+static void applyQuickTagAndClose(uint8_t tag) {
+  if (gPendingTagMemoId > 0 && tag != QTAG_NONE) {
+    gVault.setMemoTag(gPendingTagMemoId, tag);
+    gVoice.lastTag = tag;
+    gAudio.playTone(988, 45);
+  }
+  gPendingTagMemoId = 0;
+  gVoice.showQuickTags = false;
+  gVoice.quickTagRemainMs = 0;
+  gUplinkBackoffUntilMs = 0;
+  gDirty = true;
+}
+
+static void replaySavedVoiceAudio() {
+  if (gAudio.isRecording()) return;
+  if (gAudio.isSpeaking()) {
+    gAudio.stopSpeaking();
+    gDirty = true;
+    return;
+  }
+  static uint8_t* sReplayScratch = nullptr;
+  if (!sReplayScratch) {
+    sReplayScratch = (uint8_t*)ps_malloc(CharmAudioCoach::kStreamCap);
+  }
+  if (!sReplayScratch) return;
+  size_t len = 0;
+  if (gVoice.mode == VOICE_MODE_COACH) {
+    len = gVault.loadLatestCoachReply(sReplayScratch, CharmAudioCoach::kStreamCap);
+  } else {
+    len = gVault.loadLatestMemo(sReplayScratch, CharmAudioCoach::kStreamCap);
+  }
+  if (len > 0) {
+    gAudio.playAdpcmBuffer(sReplayScratch, len);
+    gDirty = true;
+  } else {
+    gAudio.playTone(440, 50);
+  }
+}
+
+static void resetUplinkState(uint32_t backoffMs = 0) {
+  gUplinkPhase = UPLINK_IDLE;
+  gUplinkOffset = 0;
+  gUplinkSeq = 0;
+  gVoice.syncing = false;
+  gVoice.syncPct = 0;
+  if (backoffMs > 0) {
+    gUplinkBackoffUntilMs = millis() + backoffMs;
+  }
+  gDirty = true;
+}
+
+static void pumpBleMemoUplink(uint32_t now) {
+  if (!gHw.bleConnected || gAudio.isRecording()) {
+    if (gUplinkPhase != UPLINK_IDLE) {
+      resetUplinkState(2000);
+    }
+    return;
+  }
+
+  if (gUplinkPhase == UPLINK_IDLE) {
+    if (gVoice.showQuickTags) return;
+    if ((int32_t)(now - gUplinkBackoffUntilMs) < 0) return;
+    CharmMemoMeta next{};
+    if (!gVault.nextUnsyncedMemo(next, gPendingTagMemoId)) return;
+
+    gUplinkMeta = next;
+    gUplinkOffset = 0;
+    gUplinkSeq = 0;
+    gUplinkPhase = UPLINK_OFFERED;
+    gUplinkPhaseStartMs = now;
+    gVoice.syncing = true;
+    gVoice.syncPct = 0;
+    gDirty = true;
+
+    JsonDocument doc;
+    doc["t"] = "memo_start";
+    doc["id"] = gUplinkMeta.id;
+    doc["ord"] = gUplinkMeta.runOrd;
+    doc["mode"] = (gUplinkMeta.mode == VOICE_MODE_COACH) ? "coach" : "memo";
+    doc["tag"] = quickTagSlug(gUplinkMeta.quickTag);
+    doc["dur"] = gUplinkMeta.durMs;
+    doc["bytes"] = gUplinkMeta.bytes;
+    doc["crc"] = gUplinkMeta.crc32;
+    String out;
+    serializeJson(doc, out);
+    gLink.sendJson(out);
+    return;
+  }
+
+  if (gUplinkPhase == UPLINK_OFFERED) {
+    if (now - gUplinkPhaseStartMs > 6000) {
+      resetUplinkState(15000);
+    }
+    return;
+  }
+
+  if (gUplinkPhase == UPLINK_STREAMING) {
+    if (now - gUplinkLastStepMs < BLE_UPLINK_CHUNK_INTERVAL_MS) return;
+    gUplinkLastStepMs = now;
+
+    if (gUplinkOffset < gUplinkMeta.bytes) {
+      uint8_t pkt[3 + BLE_UPLINK_CHUNK_PAYLOAD];
+      size_t want = min<size_t>(BLE_UPLINK_CHUNK_PAYLOAD, gUplinkMeta.bytes - gUplinkOffset);
+      size_t got = gVault.readMemoChunk(gUplinkMeta.id, gUplinkOffset, pkt + 3, want);
+      if (got == 0) {
+        resetUplinkState(8000);
+        return;
+      }
+      pkt[0] = 0xAE;
+      pkt[1] = (uint8_t)(gUplinkSeq & 0xFF);
+      pkt[2] = (uint8_t)((gUplinkSeq >> 8) & 0xFF);
+      if (!gLink.sendBinaryNotify(pkt, 3 + got)) {
+        resetUplinkState(4000);
+        return;
+      }
+      gUplinkOffset += got;
+      gUplinkSeq++;
+      uint8_t pct = (uint8_t)min<uint32_t>(100UL, (gUplinkOffset * 100UL) / max<uint32_t>(1UL, gUplinkMeta.bytes));
+      if (pct != gVoice.syncPct) {
+        gVoice.syncPct = pct;
+        gDirty = true;
+      }
+    } else {
+      gUplinkPhase = UPLINK_WAIT_ACK;
+      gUplinkPhaseStartMs = now;
+      JsonDocument doc;
+      doc["t"] = "memo_end";
+      doc["id"] = gUplinkMeta.id;
+      doc["crc"] = gUplinkMeta.crc32;
+      String out;
+      serializeJson(doc, out);
+      gLink.sendJson(out);
+    }
+    return;
+  }
+
+  if (gUplinkPhase == UPLINK_WAIT_ACK) {
+    if (now - gUplinkPhaseStartMs > 12000) {
+      resetUplinkState(10000);
+    }
+  }
 }
 
 static void applyAndSaveVolume(int dir) {
@@ -147,8 +380,10 @@ static void applyIncomingJson(const char* raw, size_t len) {
   const char* t = doc["t"] | "";
   if (strcmp(t, "ping") == 0) {
     gPmu.readStatus(gHw);
+    gVault.refreshLfsStats(gHw);
     gHw.bleConnected = gLink.isConnected();
     gLink.sendHello(gHw, gSettings, gRunCount);
+    gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
     return;
   }
   if (strcmp(t, "pmu") == 0) {
@@ -156,11 +391,55 @@ static void applyIncomingJson(const char* raw, size_t len) {
     gLink.sendPmuStatus(gHw);
     return;
   }
+  if (strcmp(t, "storage") == 0 || strcmp(t, "sd_probe") == 0) {
+    if (strcmp(t, "sd_probe") == 0) {
+      gVault.probeSdCard(gHw);
+    }
+    gVault.refreshLfsStats(gHw);
+    refreshVoiceVaultCounts();
+    gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
+    gDirty = true;
+    return;
+  }
   if (strcmp(t, "pmu_reset_gauge") == 0) {
     gPmu.resetFuelGauge();
     delay(150);
     gPmu.readStatus(gHw);
     gLink.sendPmuStatus(gHw);
+    return;
+  }
+  if (strcmp(t, "memo_pull") == 0) {
+    uint32_t reqId = doc["id"] | 0UL;
+    if (gUplinkPhase == UPLINK_OFFERED && reqId == gUplinkMeta.id) {
+      gUplinkPhase = UPLINK_STREAMING;
+      gUplinkOffset = 0;
+      gUplinkSeq = 0;
+      gUplinkLastStepMs = 0;
+      gUplinkPhaseStartMs = millis();
+    }
+    return;
+  }
+  if (strcmp(t, "memo_ack") == 0) {
+    uint32_t ackId = doc["id"] | 0UL;
+    bool ok = (doc["ok"] | 0) != 0;
+    if (ackId > 0 && ok) {
+      gVault.markMemoSynced(ackId);
+      refreshVoiceVaultCounts();
+      resetUplinkState(250);
+      gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
+    } else if (ackId == gUplinkMeta.id) {
+      resetUplinkState(6000);
+    }
+    return;
+  }
+  if (strcmp(t, "coach_txt") == 0) {
+    markActive();
+    sanitizeAscii(gVoice.coachQuestion, sizeof(gVoice.coachQuestion), doc["q"] | "");
+    sanitizeAscii(gVoice.coachReply, sizeof(gVoice.coachReply), doc["txt"] | "");
+    gVoice.hasCoachReply = (gVoice.coachReply[0] != '\0') || gVault.hasSavedCoachReply();
+    gVoice.mode = VOICE_MODE_COACH;
+    gPage = 4;
+    gDirty = true;
     return;
   }
   if (strcmp(t, "say") == 0) {
@@ -176,7 +455,7 @@ static void applyIncomingJson(const char* raw, size_t len) {
   }
   if (strcmp(t, "page") == 0) {
     markActive();
-    gPage = (uint8_t)((doc["p"] | 0) % 4);
+    gPage = (uint8_t)((doc["p"] | 0) % CHARM_NUM_PAGES);
     gDirty = true;
     return;
   }
@@ -299,6 +578,7 @@ static void applyIncomingJson(const char* raw, size_t len) {
 
     next.updatedAtMs = millis();
     gPrefs.upsertRun(next, gRuns, gRunCount, gRunIdx, gHasRealRuns);
+    gVault.archiveRunJsonToSd(next.ordinal, raw, len);
     gCoachScroll = 0;
     gPage = 0;
     gDirty = true;
@@ -336,17 +616,25 @@ void setup() {
   gHw.imuOk = gInput.beginImu(Wire);
   gInput.beginBootButton();
 
-  // 4. Audio Codec (ES8311 on Core 1 I2C, playback task on Core 0 I2S)
-  gHw.audioOk = gAudio.begin(gSettings.volumePct, (CharmAudioMode)gSettings.audioMode);
+  // 4. Two-layer Storage (internal LittleFS + optional hot-detected MicroSD Pro Vault)
+  gVault.begin(gHw);
+  refreshVoiceVaultCounts();
 
-  // 5. BLE 5.0 GATT Peripheral + USB Serial link
+  // 5. Audio Codec (ES8311 + ES7210 dual-mic ADC on Core 1 I2C, full-duplex I2S on Core 0)
+  gHw.audioOk = gAudio.begin(Wire, gSettings.volumePct, (CharmAudioMode)gSettings.audioMode);
+  gHw.micOk = gAudio.isMicOk();
+  gAudio.setCustomClipLoader([](uint8_t clipId, uint8_t* dst, size_t cap) -> size_t {
+    return gVault.loadCustomVoiceClip(clipId, dst, cap);
+  });
+
+  // 6. BLE 5.0 GATT Peripheral + USB Serial link
   gHw.bleOk = gLink.begin(
       applyIncomingJson,
       [](const uint8_t* data, size_t len) { gAudio.receiveStreamPacket(data, len); });
 
   gLastActivityMs = millis();
   gLastKeepaliveMs = gLastActivityMs;
-  gUi.render(gPage, activeRun(), gRunIdx, gRunCount, gRec, gHw, gSettings,
+  gUi.render(gPage, activeRun(), gRunIdx, gRunCount, gRec, gHw, gSettings, gVoice,
              false, 0, gTrackLens, gCoachScroll, 0);
 
   if (gHw.audioOk) {
@@ -354,6 +642,7 @@ void setup() {
   }
   gLink.sendHello(gHw, gSettings, gRunCount);
   gLink.sendPmuStatus(gHw);
+  gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
 }
 
 void loop() {
@@ -368,11 +657,49 @@ void loop() {
       gRec.status = REC_IDLE;
       gRec.canEndRun = false;
     }
+    if (conn) {
+      gUplinkBackoffUntilMs = now + 1200;
+    } else {
+      resetUplinkState(0);
+    }
     gDirty = true;
   }
 
+  // Archive incoming streamed Coach voice replies to LittleFS + optional MicroSD
+  const uint8_t* streamDoneBuf = nullptr;
+  size_t streamDoneLen = 0;
+  if (gAudio.consumeCompletedStream(streamDoneBuf, streamDoneLen)) {
+    gVault.saveCoachReply(streamDoneBuf, streamDoneLen, gHw);
+    refreshVoiceVaultCounts();
+    gDirty = true;
+  }
+
+  // Handle 30s auto-stop on active voice memo recording
+  if (gAudio.didCaptureAutoStop()) {
+    finishVoiceCapture();
+  }
+  if (gAudio.isRecording()) {
+    gVoice.recording = true;
+    gVoice.recElapsedMs = gAudio.captureElapsedMs();
+    gVoice.micLevel = gAudio.micLevel();
+    gVoice.windCutPct = gAudio.windCutPct();
+    gLastActivityMs = now;
+    gLastKeepaliveMs = now;
+  }
+
+  // Handle 5-second post-memo Quick-Tag auto-dismiss
+  if (gVoice.showQuickTags) {
+    uint32_t elapsed = now - gQuickTagStartMs;
+    if (elapsed >= QUICK_TAG_WINDOW_MS) {
+      applyQuickTagAndClose(QTAG_NONE);
+    } else {
+      gVoice.quickTagRemainMs = QUICK_TAG_WINDOW_MS - elapsed;
+    }
+  }
+
   // 2. Poll AXP2101 PWR key + periodic battery telemetry (Core 1 I2C)
-  if (gHw.usbVbus || gHw.bleConnected || gRec.status != REC_IDLE || gAudio.isSpeaking()) {
+  if (gHw.usbVbus || gHw.bleConnected || gRec.status != REC_IDLE || gAudio.isSpeaking() ||
+      gAudio.isRecording() || gUplinkPhase != UPLINK_IDLE) {
     gLastKeepaliveMs = now;
   }
   bool pwrShort = false, pwrLong = false;
@@ -413,20 +740,37 @@ void loop() {
     }
   }
 
-  // 3. Poll physical BOOT button (glove-friendly: click = next page, 1s hold = speak run)
+  // 3. Poll physical BOOT button (1=click: next screen / stop memo, 2=1s hold: speak run, 3=2x click: voice memo)
   uint8_t bootEv = gInput.pollBootButton();
-  if (bootEv == 1) {
+  if (bootEv == 3) {
+    markActive();
+    gPage = 4;
+    if (gAudio.isRecording()) {
+      finishVoiceCapture();
+    } else {
+      startVoiceCapture();
+    }
+    gDirty = true;
+  } else if (bootEv == 1) {
     bool wasOff = !gUi.isScreenOn();
     markActive();
     if (!wasOff) {
-      gPage = (gPage + 1) % 4;
-      gAudio.playTone(660, 28);
-      gDirty = true;
+      if (gAudio.isRecording()) {
+        finishVoiceCapture();
+      } else if (gVoice.showQuickTags) {
+        applyQuickTagAndClose(QTAG_NONE);
+      } else {
+        gPage = (gPage + 1) % CHARM_NUM_PAGES;
+        gAudio.playTone(660, 28);
+        gDirty = true;
+      }
     }
   } else if (bootEv == 2) {
     markActive();
-    gAudio.speakRunReport(activeRun());
-    gDirty = true;
+    if (!gAudio.isRecording()) {
+      gAudio.speakRunReport(activeRun());
+      gDirty = true;
+    }
   }
 
   // 4. Poll capacitive touch (Core 1 I2C, coordinate-mapped for 180-deg zipper flip)
@@ -436,6 +780,33 @@ void loop() {
     markActive();
     gSwallowWakeTouch = true;
   }
+
+  // Screen 4 Hold-to-Talk & Tap-Latch handling on the center glove puck
+  if (gPage == 4 && !gVoice.showQuickTags && !gSwallowWakeTouch) {
+    if (gInput.isTouching() && !gInput.hasScrolled() &&
+        gUi.layout().hitMemoRing(gInput.touchX(), gInput.touchY())) {
+      if (!gPuckTouchHeld) {
+        gPuckTouchHeld = true;
+        gPuckDownAtMs = now;
+        gPuckStartedRec = false;
+      } else if (!gPuckStartedRec && !gAudio.isRecording() && (now - gPuckDownAtMs >= 220)) {
+        gPuckStartedRec = true;
+        startVoiceCapture();
+      }
+    } else if (gPuckTouchHeld && !gInput.isTouching()) {
+      uint32_t heldMs = now - gPuckDownAtMs;
+      bool startedThisPress = gPuckStartedRec;
+      gPuckTouchHeld = false;
+      gPuckStartedRec = false;
+      if (startedThisPress && gAudio.isRecording() && heldMs >= 900) {
+        finishVoiceCapture();
+      }
+    }
+  } else if (!gInput.isTouching()) {
+    gPuckTouchHeld = false;
+    gPuckStartedRec = false;
+  }
+
   if (!gInput.isTouching()) {
     if (gSwallowWakeTouch) {
       gSwallowWakeTouch = false;
@@ -450,12 +821,14 @@ void loop() {
     markActive();
   }
 
-  if (tev.kind == GESTURE_SWIPE_LEFT) {
-    gPage = (gPage + 1) % 4;
+  if (tev.kind == GESTURE_SWIPE_LEFT && !gAudio.isRecording()) {
+    if (gVoice.showQuickTags) applyQuickTagAndClose(QTAG_NONE);
+    gPage = (gPage + 1) % CHARM_NUM_PAGES;
     gAudio.playTone(620, 24);
     gDirty = true;
-  } else if (tev.kind == GESTURE_SWIPE_RIGHT) {
-    gPage = (gPage + 3) % 4;
+  } else if (tev.kind == GESTURE_SWIPE_RIGHT && !gAudio.isRecording()) {
+    if (gVoice.showQuickTags) applyQuickTagAndClose(QTAG_NONE);
+    gPage = (gPage + CHARM_NUM_PAGES - 1) % CHARM_NUM_PAGES;
     gAudio.playTone(540, 24);
     gDirty = true;
   } else if (tev.kind == GESTURE_SCROLL_Y && gPage == 2 && gUi.layout().hitCoachCard(tev.x, tev.y)) {
@@ -505,6 +878,48 @@ void loop() {
       gPrefs.saveSettings(gSettings);
       gAudio.playTone(gSettings.dimMode ? 520 : 880, 35);
       gDirty = true;
+    } else if (gPage == 4) {
+      if (gVoice.showQuickTags) {
+        int tagIdx = ui.hitQuickTag(tev.x, tev.y);
+        if (tagIdx >= 0) {
+          applyQuickTagAndClose((uint8_t)(QTAG_SNOW + tagIdx));
+        } else if (ui.hitReplayBtn(tev.x, tev.y)) {
+          applyQuickTagAndClose(QTAG_NONE);
+        }
+      } else if (ui.hitMemoRing(tev.x, tev.y)) {
+        if (gAudio.isRecording()) {
+          finishVoiceCapture();
+        } else {
+          startVoiceCapture();
+        }
+      } else if (!gAudio.isRecording() && ui.hitVoiceModePill(tev.x, tev.y)) {
+        gVoice.mode = (gVoice.mode == VOICE_MODE_MEMO) ? VOICE_MODE_COACH : VOICE_MODE_MEMO;
+        gAudio.playTone(gVoice.mode == VOICE_MODE_COACH ? 820 : 660, 35);
+        gDirty = true;
+      } else if (!gAudio.isRecording() && ui.hitStoragePill(tev.x, tev.y)) {
+        gVault.probeSdCard(gHw);
+        gVault.refreshLfsStats(gHw);
+        refreshVoiceVaultCounts();
+        gAudio.playTone(gHw.sdOk ? 920 : 600, 40);
+        gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
+        gDirty = true;
+      } else if (!gAudio.isRecording() && gVoice.mode == VOICE_MODE_COACH) {
+        int chip = ui.hitCoachChip(tev.x, tev.y);
+        if (chip >= 0) {
+          static const char* kTopics[3] = {"compare", "edges", "day"};
+          gAudio.playTone(880, 45);
+          if (gHw.bleConnected) {
+            gLink.sendCoachTap(kTopics[chip]);
+          } else {
+            gAudio.speakRunReport(activeRun());
+          }
+          gDirty = true;
+        } else if (ui.hitReplayBtn(tev.x, tev.y)) {
+          replaySavedVoiceAudio();
+        }
+      } else if (!gAudio.isRecording() && ui.hitReplayBtn(tev.x, tev.y)) {
+        replaySavedVoiceAudio();
+      }
     }
   } else if (tev.kind == GESTURE_HOLD_TICK && gPage == 3 && gUi.layout().hitHoldRing(tev.x, tev.y)) {
     uint8_t step = (uint8_t)min<uint32_t>(tev.holdMs / 500, 3);
@@ -529,8 +944,11 @@ void loop() {
     gDirty = true;
   }
 
-  // 5. Poll QMI8658 accelerometer only when WAKE+FLIP is enabled (saves idle I2C/CPU draw)
-  if (gSettings.wakeAndFlip) {
+  // 5. Pump non-blocking BLE voice memo spool uplink
+  pumpBleMemoUplink(now);
+
+  // 6. Poll QMI8658 accelerometer only when WAKE+FLIP is enabled (saves idle I2C/CPU draw)
+  if (gSettings.wakeAndFlip && !gAudio.isRecording()) {
     bool lift = false, shake = false, inverted = gFlipped180;
     gInput.pollImu(gHw.accelX, gHw.accelY, gHw.accelZ, lift, shake, inverted);
     if (lift && !gUi.isScreenOn()) {
@@ -548,20 +966,23 @@ void loop() {
     }
   }
 
-  // 6. Unconditional screen auto-sleep (30s battery / 60s USB) + 30m unlinked off-USB auto-off
+  // 7. Unconditional screen auto-sleep (30s battery / 60s USB) + 30m unlinked off-USB auto-off
   uint32_t sleepNow = millis();
   uint32_t sleepTimeoutMs = gHw.usbVbus ? POCKET_SLEEP_USB_MS : POCKET_SLEEP_BAT_MS;
-  if (gUi.isScreenOn() && !gAudio.isSpeaking() && !gInput.isTouching() &&
+  if (gUi.isScreenOn() && !gAudio.isSpeaking() && !gAudio.isRecording() && !gVoice.showQuickTags &&
+      !gInput.isTouching() &&
       ((int32_t)(sleepNow - gLastActivityMs) >= (int32_t)sleepTimeoutMs)) {
     gUi.setScreenOn(false);
   }
   if (!gHw.usbVbus && !gHw.bleConnected && gRec.status == REC_IDLE && !gAudio.isSpeaking() &&
+      !gAudio.isRecording() && gUplinkPhase == UPLINK_IDLE &&
       ((int32_t)(sleepNow - gLastKeepaliveMs) >= (int32_t)AUTO_OFF_UNLINKED_MS)) {
     shutdownWithSplash("AUTO OFF", "Idle 30m - Click PWR", COL_AMBER);
   }
 
-  // 7. Refresh AMOLED frame smoothly (~18 FPS when animating, immediately on dirty)
-  bool animating = gAudio.isSpeaking() || gPage == 1 || (gPage == 3 && gInput.isTouching());
+  // 8. Refresh AMOLED frame smoothly (~18 FPS when animating, immediately on dirty)
+  bool animating = gAudio.isSpeaking() || gAudio.isRecording() || gVoice.showQuickTags ||
+                   gPage == 1 || (gPage == 3 && gInput.isTouching());
   uint32_t minInterval = animating ? 55 : 250;
   if (gUi.isScreenOn() && (gDirty || (animating && sleepNow - gLastRenderMs >= minInterval))) {
     gLastRenderMs = sleepNow;
@@ -570,9 +991,9 @@ void loop() {
                        gUi.layout().hitHoldRing(gInput.touchX(), gInput.touchY()))
                           ? gInput.currentHoldMs()
                           : 0;
-    gUi.render(gPage, activeRun(), gRunIdx, gRunCount, gRec, gHw, gSettings,
+    gUi.render(gPage, activeRun(), gRunIdx, gRunCount, gRec, gHw, gSettings, gVoice,
                gAudio.isSpeaking(), gAudio.currentLevel(), gTrackLens, gCoachScroll, holdMs);
   }
 
-  delay((gUi.isScreenOn() || gAudio.isSpeaking()) ? 8 : 25);
+  delay((gUi.isScreenOn() || gAudio.isSpeaking() || gAudio.isRecording() || gUplinkPhase == UPLINK_STREAMING) ? 8 : 25);
 }
