@@ -2,6 +2,8 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <NimBLEDevice.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <functional>
 #include <string>
 #include "charm_config.h"
@@ -15,6 +17,9 @@ class CharmBleUsbLink {
   bool begin(JsonCallback onJson, AudioStreamCallback onAudio) {
     onJson_ = onJson;
     onAudio_ = onAudio;
+    if (!rxMutex_) {
+      rxMutex_ = xSemaphoreCreateMutex();
+    }
 
     NimBLEDevice::init(CHARM_DEVICE_NAME);
     NimBLEDevice::setMTU(247);
@@ -161,6 +166,15 @@ class CharmBleUsbLink {
     sendJson(out);
   }
 
+  void sendNetStatus(bool online) {
+    JsonDocument doc;
+    doc["t"] = "net";
+    doc["on"] = online ? 1 : 0;
+    String out;
+    serializeJson(doc, out);
+    sendJson(out);
+  }
+
   // Must be called on Core 1 in loop() — drains USB Serial AND BLE completed JSON messages safely
   void poll() {
     while (Serial.available() > 0) {
@@ -176,18 +190,21 @@ class CharmBleUsbLink {
       }
     }
 
-    String pending;
-    {
-      portENTER_CRITICAL(&mux_);
-      if (bleMsgReady_) {
-        pending = blePendingMsg_;
-        blePendingMsg_.clear();
-        bleMsgReady_ = false;
+    for (uint8_t drained = 0; drained < kBleQueueCap; drained++) {
+      String pending;
+      if (rxMutex_ && xSemaphoreTake(rxMutex_, pdMS_TO_TICKS(5)) == pdTRUE) {
+        if (bleCount_ > 0) {
+          pending = std::move(bleQueue_[bleHead_]);
+          bleQueue_[bleHead_].clear();
+          bleHead_ = (uint8_t)((bleHead_ + 1) % kBleQueueCap);
+          bleCount_--;
+        }
+        xSemaphoreGive(rxMutex_);
       }
-      portEXIT_CRITICAL(&mux_);
-    }
-    if (pending.length() > 0 && onJson_) {
-      onJson_(pending.c_str(), pending.length());
+      if (pending.length() == 0) break;
+      if (onJson_) {
+        onJson_(pending.c_str(), pending.length());
+      }
     }
 
     uint32_t now = millis();
@@ -201,14 +218,27 @@ class CharmBleUsbLink {
   }
 
  private:
+  void enqueueBleJson(const char* ptr, size_t len) {
+    if (!ptr || len == 0 || !rxMutex_) return;
+    String msg(ptr, len);
+    if (xSemaphoreTake(rxMutex_, pdMS_TO_TICKS(20)) == pdTRUE) {
+      if (bleCount_ >= kBleQueueCap) {
+        bleQueue_[bleHead_].clear();
+        bleHead_ = (uint8_t)((bleHead_ + 1) % kBleQueueCap);
+        bleCount_--;
+      }
+      bleQueue_[bleTail_] = std::move(msg);
+      bleTail_ = (uint8_t)((bleTail_ + 1) % kBleQueueCap);
+      bleCount_++;
+      xSemaphoreGive(rxMutex_);
+    }
+  }
+
   void handleBleChunk(const uint8_t* data, size_t len) {
     if (len < 2) return;
     uint8_t header = data[0];
     if (header == 0x00) {
-      portENTER_CRITICAL(&mux_);
-      blePendingMsg_ = String((const char*)(data + 1), len - 1);
-      bleMsgReady_ = true;
-      portEXIT_CRITICAL(&mux_);
+      enqueueBleJson((const char*)(data + 1), len - 1);
       return;
     }
     uint8_t seq = header & 0x3F;
@@ -219,10 +249,7 @@ class CharmBleUsbLink {
       chunkAccum_.clear();
       chunkAccum_.concat((const char*)(data + 2), len - 2);
       if (chunkTotal_ <= 1) {
-        portENTER_CRITICAL(&mux_);
-        blePendingMsg_ = chunkAccum_;
-        bleMsgReady_ = true;
-        portEXIT_CRITICAL(&mux_);
+        enqueueBleJson(chunkAccum_.c_str(), chunkAccum_.length());
         chunkAccum_.clear();
       }
     } else if (header & 0x80) {
@@ -236,10 +263,7 @@ class CharmBleUsbLink {
       }
       chunkExpectedSeq_++;
       if (chunkExpectedSeq_ >= chunkTotal_ && chunkTotal_ > 0) {
-        portENTER_CRITICAL(&mux_);
-        blePendingMsg_ = chunkAccum_;
-        bleMsgReady_ = true;
-        portEXIT_CRITICAL(&mux_);
+        enqueueBleJson(chunkAccum_.c_str(), chunkAccum_.length());
         chunkAccum_.clear();
         chunkTotal_ = 0;
       }
@@ -304,9 +328,12 @@ class CharmBleUsbLink {
   uint8_t chunkTotal_ = 0;
   uint8_t chunkExpectedSeq_ = 0;
 
-  portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
-  String blePendingMsg_;
-  volatile bool bleMsgReady_ = false;
+  static constexpr uint8_t kBleQueueCap = 8;
+  SemaphoreHandle_t rxMutex_ = nullptr;
+  String bleQueue_[kBleQueueCap];
+  uint8_t bleHead_ = 0;
+  uint8_t bleTail_ = 0;
+  uint8_t bleCount_ = 0;
   volatile bool connected_ = false;
   volatile uint16_t peerMtu_ = 23;
   bool bleOk_ = false;

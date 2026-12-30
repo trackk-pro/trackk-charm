@@ -33,6 +33,7 @@ class CharmPrefs {
       settings.audioMode = (mode <= AUDIO_MODE_MUTE) ? mode : AUDIO_MODE_VOICE;
       settings.wakeAndFlip = prefs_.getBool("wake", true);
       settings.dimMode = prefs_.getBool("dim", false);
+      settings.onlineCoach = prefs_.getBool("net", false);
 
       uint8_t storedCount = min<uint8_t>(prefs_.getUChar("rcnt", 0), kMaxSavedRuns);
       for (uint8_t i = 0; i < storedCount; i++) {
@@ -67,6 +68,7 @@ class CharmPrefs {
     prefs_.putUChar("amode", settings.audioMode <= AUDIO_MODE_MUTE ? settings.audioMode : AUDIO_MODE_VOICE);
     prefs_.putBool("wake", settings.wakeAndFlip);
     prefs_.putBool("dim", settings.dimMode);
+    prefs_.putBool("net", settings.onlineCoach);
     prefs_.end();
   }
 

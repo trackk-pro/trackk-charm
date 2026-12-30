@@ -86,6 +86,7 @@ struct CharmSettings {
   uint8_t audioMode = AUDIO_MODE_VOICE;
   bool wakeAndFlip = true;
   bool dimMode = false;
+  bool onlineCoach = false;
 };
 
 struct SnowTrackPoint {

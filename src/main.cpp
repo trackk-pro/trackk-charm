@@ -60,8 +60,9 @@ static uint8_t gHoldBeepStep = 0;
 static bool gDirty = true;
 
 // Screen 5 voice memo capture & Quick-Tag state
-static bool gPuckTouchHeld = false;
+static bool gScreen4TouchActive = false;
 static bool gPuckStartedRec = false;
+static bool gPuckStopOnRelease = false;
 static uint32_t gPuckDownAtMs = 0;
 static uint32_t gPendingTagMemoId = 0;
 static uint32_t gQuickTagStartMs = 0;
@@ -72,7 +73,7 @@ static uint32_t gCoachFallbackAtMs = 0;
 static uint8_t gCoachFallbackChip = 0xFF;
 static uint32_t gCoachVoiceTimeoutAtMs = 0;
 static constexpr uint32_t COACH_PHONE_REPLY_TIMEOUT_MS = 3200;
-static constexpr uint32_t COACH_VOICE_REPLY_TIMEOUT_MS = 10500;
+static constexpr uint32_t COACH_VOICE_REPLY_TIMEOUT_MS = 15000;
 
 // Non-blocking BLE memo uplink state machine
 enum UplinkPhase : uint8_t {
@@ -168,7 +169,7 @@ static void shutdownWithSplash(const char* title, const char* sub, uint16_t bord
   gPmu.powerOff();
 }
 
-static void startVoiceCapture() {
+static void startVoiceCapture(bool playStartChirp = true) {
   if (!gHw.micOk || gAudio.isRecording()) return;
   markActive();
   gVoice.showQuickTags = false;
@@ -176,8 +177,10 @@ static void startVoiceCapture() {
     enqueueSdMirror(gPendingTagMemoId);
     gPendingTagMemoId = 0;
   }
-  gAudio.playTone(784, 45);
-  delay(65);
+  if (playStartChirp) {
+    gAudio.playTone(784, 45);
+    delay(65);
+  }
   if (gAudio.startCapture()) {
     gVoice.recording = true;
     gVoice.recElapsedMs = 0;
@@ -196,7 +199,7 @@ static void finishVoiceCapture(bool allowQuickTag) {
   gVoice.micLevel = 0;
   gDirty = true;
 
-  if (!ok || durMs < 550 || bytes < 1000) {
+  if (!ok || durMs < 420 || bytes < 750) {
     gAudio.playTone(392, 70);
     return;
   }
@@ -231,7 +234,9 @@ static void finishVoiceCapture(bool allowQuickTag) {
       gCoachFallbackChip = 0xFF;
       if (gHw.bleConnected) {
         strlcpy(gVoice.coachQuestion, "ASKING COACH...", sizeof(gVoice.coachQuestion));
-        strlcpy(gVoice.coachReply, "Sending voice question to Trackk on your phone...",
+        strlcpy(gVoice.coachReply,
+                gSettings.onlineCoach ? "Sending voice question (Online mode)..."
+                                      : "Sending voice question (Offline mode)...",
                 sizeof(gVoice.coachReply));
         gCoachVoiceTimeoutAtMs = millis() + COACH_VOICE_REPLY_TIMEOUT_MS;
       } else {
@@ -545,6 +550,16 @@ static void applyIncomingJson(const char* raw, size_t len) {
     gHw.bleConnected = gLink.isConnected();
     gLink.sendHello(gHw, gSettings, gRunCount);
     gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
+    gLink.sendNetStatus(gSettings.onlineCoach);
+    return;
+  }
+  if (strcmp(t, "net") == 0) {
+    bool nextOnline = (doc["on"] | 0) != 0;
+    if (gSettings.onlineCoach != nextOnline) {
+      gSettings.onlineCoach = nextOnline;
+      gPrefs.saveSettings(gSettings);
+      gDirty = true;
+    }
     return;
   }
   if (strcmp(t, "pmu") == 0) {
@@ -824,6 +839,7 @@ void setup() {
   gLink.sendHello(gHw, gSettings, gRunCount);
   gLink.sendPmuStatus(gHw);
   gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
+  gLink.sendNetStatus(gSettings.onlineCoach);
 }
 
 void loop() {
@@ -998,31 +1014,49 @@ void loop() {
     gSwallowWakeTouch = true;
   }
 
-  // Screen 4 Hold-to-Talk (>= 660 ms, strictly past 650 ms GESTURE_TAP window) vs Tap-Latch (< 650 ms)
+  // Screen 4 instant touch-down capture: < 450 ms = Tap-Latch, >= 450 ms = Hold-to-Talk (zero clipped words)
   if (gPage == 4 && !gVoice.showQuickTags && !gSwallowWakeTouch) {
-    const bool hitMicTarget = isShowingCoachReplyCard()
-                                  ? gUi.layout().hitCoachAskMic(gInput.touchX(), gInput.touchY())
-                                  : gUi.layout().hitMemoRing(gInput.touchX(), gInput.touchY());
-    if (gInput.isTouching() && !gInput.hasScrolled() && hitMicTarget) {
-      if (!gPuckTouchHeld) {
-        gPuckTouchHeld = true;
-        gPuckDownAtMs = now;
+    if (gInput.isTouching()) {
+      if (!gScreen4TouchActive) {
+        gScreen4TouchActive = true;
         gPuckStartedRec = false;
-      } else if (!gPuckStartedRec && !gAudio.isRecording() && (now - gPuckDownAtMs >= 660)) {
-        gPuckStartedRec = true;
-        startVoiceCapture();
+        gPuckStopOnRelease = false;
+        const bool hitMicTarget = isShowingCoachReplyCard()
+                                      ? gUi.layout().hitCoachAskMic(gInput.touchX(), gInput.touchY())
+                                      : gUi.layout().hitMemoRing(gInput.touchX(), gInput.touchY());
+        if (hitMicTarget) {
+          if (gAudio.isRecording()) {
+            gPuckStopOnRelease = true;
+          } else {
+            gPuckDownAtMs = now;
+            startVoiceCapture(false);
+            gPuckStartedRec = gAudio.isRecording();
+          }
+        }
       }
-    } else if (gPuckTouchHeld && !gInput.isTouching()) {
+    } else if (gScreen4TouchActive) {
       bool startedThisPress = gPuckStartedRec;
-      gPuckTouchHeld = false;
+      bool stopOnRelease = gPuckStopOnRelease;
+      uint32_t pressMs = now - gPuckDownAtMs;
+      gScreen4TouchActive = false;
       gPuckStartedRec = false;
-      if (startedThisPress && gAudio.isRecording() && gAudio.captureElapsedMs() >= 600) {
-        finishVoiceCapture();
+      gPuckStopOnRelease = false;
+      if (stopOnRelease) {
+        tev.kind = GESTURE_NONE;
+        if (gAudio.isRecording()) {
+          finishVoiceCapture();
+        }
+      } else if (startedThisPress) {
+        tev.kind = GESTURE_NONE;
+        if (pressMs >= 450 && gAudio.isRecording()) {
+          finishVoiceCapture();
+        }
       }
     }
   } else if (!gInput.isTouching()) {
-    gPuckTouchHeld = false;
+    gScreen4TouchActive = false;
     gPuckStartedRec = false;
+    gPuckStopOnRelease = false;
   }
 
   if (!gInput.isTouching()) {
@@ -1090,6 +1124,12 @@ void loop() {
       gPrefs.saveSettings(gSettings);
       gAudio.playTone(gSettings.wakeAndFlip ? 840 : 480, 35);
       gDirty = true;
+    } else if (gPage == 3 && ui.hitNetToggle(tev.x, tev.y)) {
+      gSettings.onlineCoach = !gSettings.onlineCoach;
+      gPrefs.saveSettings(gSettings);
+      gAudio.playTone(gSettings.onlineCoach ? 932 : 659, 38);
+      gLink.sendNetStatus(gSettings.onlineCoach);
+      gDirty = true;
     } else if (gPage == 3 && ui.hitBrightToggle(tev.x, tev.y)) {
       gSettings.dimMode = !gSettings.dimMode;
       gUi.setDimMode(gSettings.dimMode);
@@ -1128,13 +1168,6 @@ void loop() {
         gAudio.playTone(gHw.sdOk ? 920 : 600, 40);
         gLink.sendStorageStatus(gHw, gVoice.totalMemoCount, gVoice.unsyncedCount);
         gDirty = true;
-      } else if (isShowingCoachReplyCard() ? ui.hitCoachAskMic(tev.x, tev.y)
-                                           : ui.hitMemoRing(tev.x, tev.y)) {
-        if (gAudio.isRecording()) {
-          finishVoiceCapture();
-        } else {
-          startVoiceCapture();
-        }
       } else if (isShowingCoachReplyCard() && ui.hitCoachReplyBox(tev.x, tev.y)) {
         gVoice.coachQuestion[0] = '\0';
         gVoice.coachReply[0] = '\0';

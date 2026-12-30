@@ -115,9 +115,11 @@ Devices with a speaker may accept raw `16 kHz` mono 4-bit IMA-ADPCM clips stream
 { "t": "vol", "v": 65, "m": 0 }
 { "t": "bright", "dim": 1 }
 { "t": "flip", "on": 1 }
+{ "t": "net", "on": 0 }
 ```
 
 `vol.m` audio modes: `0` = `VOICE`, `1` = `CHIME`, `2` = `MUTE`.
+`net.on` Coach voice recognition mode: `0` = `OFFLINE` (strictly on-device default), `1` = `ONLINE` (cloud-assisted speech recognition with automatic offline fallback).
 
 ## 5. Charm -> Phone Messages (`TX 7a4c0004` & USB Serial)
 
@@ -224,3 +226,11 @@ When linked and idle, the Charm offers the oldest unsynced memo from its LittleF
 ```
 
 Supported `topic` values: `"compare"` (`VS PREV`), `"edges"` (`EDGES`), `"day"` (`DAY BEST`). The phone computes the answer locally from live/recent `RunReportV1` stats, sends `{ "t": "coach_txt", ... }`, and streams the spoken reply over `Audio 7a4c0003` (`[0xAD, flags, ...adpcm]`).
+
+### `net` (Bidirectional Offline / Online Coach voice mode sync, `v0.4.0`)
+
+```json
+{ "t": "net", "on": 0 }
+```
+
+Emitted on boot, on `ping`, and whenever the rider taps the Pane 4 `OFFLINE` / `ONLINE` toggle on the Charm. Sent from Phone -> Charm when toggled in the companion screen. Kept as an 18-byte message separate from `hello` so `hello` stays `<= 240` bytes under a 247-byte ATT MTU.

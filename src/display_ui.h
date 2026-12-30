@@ -163,7 +163,7 @@ class CharmDisplayUi {
         drawGloveControlPage(rec, hw, settings, runCount, holdMs);
         break;
       default:
-        drawVoiceCoachPage(hw, voice, speaking, audioLevel);
+        drawVoiceCoachPage(hw, settings, voice, speaking, audioLevel);
         break;
     }
 
@@ -942,25 +942,30 @@ class CharmDisplayUi {
     canvas_->setCursor(vd.x + (vd.w - (int)strlen(vdTxt) * 12) / 2, vd.y + (vd.h - 14) / 2);
     canvas_->print(vdTxt);
 
-    // Wake+Auto-Flip toggle & Sun/Dim brightness toggle
+    // Wake+Auto-Flip toggle, Offline/Online Coach toggle & Sun/Dim brightness toggle
     const CharmRect& lc = layout_.liftCard;
     canvas_->fillRoundRect(lc.x, lc.y, lc.w, lc.h, 14, COL_CARD);
     canvas_->drawRoundRect(lc.x, lc.y, lc.w, lc.h, 14, settings.wakeAndFlip ? COL_EMERALD : COL_BORDER);
     canvas_->setTextSize(2);
-    canvas_->setTextColor(COL_WHITE);
-    canvas_->setCursor(lc.x + 12, lc.y + (lc.h - 14) / 2);
-    canvas_->print(lc.w < 220 ? "WAKE+FLP" : "WAKE+FLIP");
     canvas_->setTextColor(settings.wakeAndFlip ? COL_EMERALD : COL_DIM);
-    const char* wkTxt = settings.wakeAndFlip ? "ON" : "OFF";
-    canvas_->setCursor(lc.x + lc.w - (int)strlen(wkTxt) * 12 - 12, lc.y + (lc.h - 14) / 2);
+    const char* wkTxt = settings.wakeAndFlip ? "FLP ON" : "FLP OFF";
+    canvas_->setCursor(lc.x + (lc.w - (int)strlen(wkTxt) * 12) / 2, lc.y + (lc.h - 14) / 2);
     canvas_->print(wkTxt);
+
+    const CharmRect& nc = layout_.netCard;
+    canvas_->fillRoundRect(nc.x, nc.y, nc.w, nc.h, 14, settings.onlineCoach ? COL_CARD_HI : COL_CARD);
+    canvas_->drawRoundRect(nc.x, nc.y, nc.w, nc.h, 14, settings.onlineCoach ? COL_SWITCH : COL_EMERALD);
+    canvas_->setTextSize(2);
+    canvas_->setTextColor(settings.onlineCoach ? COL_SWITCH : COL_EMERALD);
+    const char* netTxt = settings.onlineCoach ? "ONLINE" : "OFFLINE";
+    canvas_->setCursor(nc.x + (nc.w - (int)strlen(netTxt) * 12) / 2, nc.y + (nc.h - 14) / 2);
+    canvas_->print(netTxt);
 
     const CharmRect& bc = layout_.brightCard;
     canvas_->fillRoundRect(bc.x, bc.y, bc.w, bc.h, 14, COL_CARD);
     canvas_->drawRoundRect(bc.x, bc.y, bc.w, bc.h, 14, settings.dimMode ? COL_AMBER : COL_TOE);
     canvas_->setTextColor(settings.dimMode ? COL_AMBER : COL_TOE);
-    const char* brTxt = settings.dimMode ? "DIM 35%" : "SUN 100";
-    if (bc.w < 120) brTxt = settings.dimMode ? "DIM" : "SUN";
+    const char* brTxt = settings.dimMode ? "DIM" : "SUN";
     canvas_->setCursor(bc.x + (bc.w - (int)strlen(brTxt) * 12) / 2, bc.y + (bc.h - 14) / 2);
     canvas_->print(brTxt);
 
@@ -1012,6 +1017,7 @@ class CharmDisplayUi {
   // SCREEN 4: DUAL-MIC CHAIRLIFT VOICE MEMO + 5s QUICK-TAGS + OFFLINE ASK COACH
   void drawVoiceCoachPage(
       const CharmHwStatus& hw,
+      const CharmSettings& settings,
       const CharmVoiceUiState& voice,
       bool speaking,
       uint8_t audioLevel) {
@@ -1224,8 +1230,10 @@ class CharmDisplayUi {
         canvas_->drawFastVLine(cx, cy - 7, 10, ringCol);
         canvas_->drawFastHLine(cx - 10, cy + 3, 21, ringCol);
 
-        const char* line1 = !hw.micOk ? "NO MIC" : (coachMode ? "HOLD / TAP" : "HOLD / TAP");
-        const char* line2 = !hw.micOk ? "CHECK HW" : (coachMode ? "ASK COACH" : "TO RECORD");
+        const char* line1 = !hw.micOk ? "NO MIC"
+                                      : (coachMode ? (settings.onlineCoach ? "ONLINE Q&A" : "OFFLINE Q&A")
+                                                   : "HOLD / TAP");
+        const char* line2 = !hw.micOk ? "CHECK HW" : (coachMode ? "HOLD / TAP" : "TO RECORD");
         canvas_->setTextSize(2);
         canvas_->setTextColor(COL_WHITE);
         canvas_->setCursor(cx - (int)strlen(line1) * 6, cy + 12);

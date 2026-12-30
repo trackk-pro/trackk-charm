@@ -65,6 +65,7 @@ struct CharmLayout {
   CharmRect volModeBtn;
   CharmRect volDownBtn;
   CharmRect liftCard;
+  CharmRect netCard;
   CharmRect brightCard;
   CharmRect creditCard;
 
@@ -110,6 +111,10 @@ struct CharmLayout {
 
   bool hitLiftWakeToggle(int16_t px, int16_t py) const {
     return liftCard.contains(px, py, 6);
+  }
+
+  bool hitNetToggle(int16_t px, int16_t py) const {
+    return netCard.contains(px, py, 6);
   }
 
   bool hitBrightToggle(int16_t px, int16_t py) const {
@@ -242,8 +247,9 @@ inline CharmLayout makeCharmLayout() {
   L.volUpBtn = {236, 124, 154, 48};
   L.volModeBtn = {236, 178, 154, 56};
   L.volDownBtn = {236, 240, 154, 48};
-  L.liftCard = {66, 298, 212, 46};
-  L.brightCard = {284, 298, 116, 46};
+  L.liftCard = {66, 298, 106, 46};
+  L.netCard = {178, 298, 110, 46};
+  L.brightCard = {294, 298, 106, 46};
   L.creditCard = {94, 354, 278, 66};
 
   L.voiceModePill = {66, 70, 174, 36};
@@ -303,8 +309,9 @@ inline CharmLayout makeCharmLayout() {
   L.volUpBtn = {190, 106, 164, 50};
   L.volModeBtn = {190, 162, 164, 58};
   L.volDownBtn = {190, 226, 164, 50};
-  L.liftCard = {14, 288, 214, 46};
-  L.brightCard = {236, 288, 118, 46};
+  L.liftCard = {14, 288, 108, 46};
+  L.netCard = {128, 288, 112, 46};
+  L.brightCard = {246, 288, 108, 46};
   L.creditCard = {14, 344, 340, 72};
 
   L.voiceModePill = {14, 48, 176, 36};
@@ -364,8 +371,9 @@ inline CharmLayout makeCharmLayout() {
   L.volUpBtn = {210, 122, 176, 54};
   L.volModeBtn = {210, 182, 176, 64};
   L.volDownBtn = {210, 252, 176, 54};
-  L.liftCard = {24, 320, 224, 50};
-  L.brightCard = {258, 320, 128, 50};
+  L.liftCard = {24, 320, 114, 50};
+  L.netCard = {146, 320, 122, 50};
+  L.brightCard = {276, 320, 110, 50};
   L.creditCard = {24, 382, 362, 84};
 
   L.voiceModePill = {24, 56, 184, 40};

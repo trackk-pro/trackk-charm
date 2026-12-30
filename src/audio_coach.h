@@ -157,7 +157,7 @@ class CharmAudioCoach {
     encStepIdx_ = 0;
     encPendingHi_ = false;
     encLoNibble_ = 0;
-    captureDiscardChunks_ = 14; // Discard first 112 ms of DMA backlog & analog bias settling
+    captureDiscardChunks_ = 6; // Discard first 48 ms of DMA backlog & analog bias settling
     captureLen_ = 0;
     captureSamples_ = 0;
     captureAutoStopped_ = false;
