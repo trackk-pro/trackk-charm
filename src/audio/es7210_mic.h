@@ -30,6 +30,8 @@ class CharmEs7210Mic {
   static constexpr uint8_t REG_MIC2_GAIN = 0x44;
   static constexpr uint8_t REG_MIC1_PWR = 0x47;
   static constexpr uint8_t REG_MIC2_PWR = 0x48;
+  static constexpr uint8_t REG_MIC3_PWR = 0x49;
+  static constexpr uint8_t REG_MIC4_PWR = 0x4A;
   static constexpr uint8_t REG_MIC12_PWR = 0x4B;
   static constexpr uint8_t REG_MIC34_PWR = 0x4C;
 
@@ -76,36 +78,35 @@ class CharmEs7210Mic {
     if (!writeReg(REG_LRCK_L, 0x00)) return false;
     if (!writeReg(REG_PWR_DOWN, 0x04)) return false; // DLL powered down since bypassed
 
-    // Enable MIC1 + MIC2 inputs with +33 dB PGA gain (bit4=enable, 0x0B=33dB)
+    // Configure MIC1 + MIC2 inputs with +33 dB PGA gain (bit4=enable, 0x0B=33dB)
     if (!writeReg(REG_MIC1_GAIN, 0x1B)) return false;
     if (!writeReg(REG_MIC2_GAIN, 0x1B)) return false;
-    if (!writeReg(REG_MIC1_PWR, 0x08)) return false;
-    if (!writeReg(REG_MIC2_PWR, 0x08)) return false;
 
-    // Park in zero-drain standby until capture begins (0xFF = powered down)
-    writeReg(REG_MIC12_PWR, 0xFF);
-    writeReg(REG_MIC34_PWR, 0xFF);
-    writeReg(REG_CLK_OFF, 0x3F);
+    // Park in full Espressif reference stop/low-power standby until capture begins
+    enterStandby();
 
     ok_ = true;
     active_ = false;
     return true;
   }
 
-  // Strictly Core 1: toggles MIC1/MIC2 analog bias + ADC power on demand to preserve battery.
+  // Strictly Core 1: toggles full ES7210 analog/clock power on demand to preserve battery.
   bool setCaptureActive(bool on) {
     if (!ok_ || !wire_) return false;
     if (active_ == on) return true;
     active_ = on;
     if (on) {
-      writeReg(REG_CLK_OFF, 0x34);   // Enable MIC1/2 & ADC1/2 clock domains (clear bits 0,1,3)
+      writeReg(REG_PWR_DOWN, 0x04);  // Restore analog power, keep DLL bypassed
+      writeReg(REG_ANALOG, 0xC3);    // Restore VMID + analog reference
+      writeReg(REG_MIC1_PWR, 0x08);  // Power up MIC1 PGA
+      writeReg(REG_MIC2_PWR, 0x08);  // Power up MIC2 PGA
+      writeReg(REG_CLK_OFF, 0x34);   // Enable MIC1/2 & ADC1/2 clock domains
       writeReg(REG_MIC12_PWR, 0x00); // 0x00 = Power ON MIC1/MIC2 bias, PGA, ADC
       writeReg(REG_MIC34_PWR, 0xFF); // Keep MIC3/4 off
       writeReg(REG_RESET, 0x71);
       writeReg(REG_RESET, 0x41);
     } else {
-      writeReg(REG_MIC12_PWR, 0xFF); // 0xFF = Standby / power down
-      writeReg(REG_CLK_OFF, 0x3F);
+      enterStandby();
     }
     return true;
   }
@@ -114,6 +115,19 @@ class CharmEs7210Mic {
   bool isActive() const { return active_; }
 
  private:
+  void enterStandby() {
+    // Full Espressif es7210_stop low-power sequence: MIC1..4, bias, VMID, clocks, power-down
+    writeReg(REG_MIC1_PWR, 0xFF);
+    writeReg(REG_MIC2_PWR, 0xFF);
+    writeReg(REG_MIC3_PWR, 0xFF);
+    writeReg(REG_MIC4_PWR, 0xFF);
+    writeReg(REG_MIC12_PWR, 0xFF);
+    writeReg(REG_MIC34_PWR, 0xFF);
+    writeReg(REG_ANALOG, 0xC0);
+    writeReg(REG_CLK_OFF, 0x7F);
+    writeReg(REG_PWR_DOWN, 0x07);
+  }
+
   bool writeReg(uint8_t reg, uint8_t val) {
     wire_->beginTransmission(addr_);
     wire_->write(reg);

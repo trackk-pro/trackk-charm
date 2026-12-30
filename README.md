@@ -21,7 +21,7 @@ The installer checks your chip and flash size, walks you through saving a privat
 
 *\*On the 1.8" V2 hardware revision (`CO5300` + `CST820`), add `-DCHARM_USE_CO5300` for display init. Contributions adding CST820 or additional boards (ESP32-C6, M5Stack, LilyGO, e-ink) are welcome in `src/hal/boards/`.*
 
-`waveshare_206` and `waveshare_175c` use `partitions_charm_32mb.csv` (`19.875 MB` onboard LittleFS spool = ~42 minutes of offline voice memos with no SD card) while `waveshare_18` uses `partitions_charm.csv` (`3.875 MB` LittleFS = ~8 minutes), keeping `nvs`, `app0`, and `app1` at identical offsets and the firmware download at ~1.0 MB. Inserting a MicroSD card into `2.06"` (`HSPI`/`SPI3_HOST`) or `1.8"` (`1-bit SD_MMC`) automatically enables the optional **SD Pro Vault** (`/trackk/memos/*.wav`, `/trackk/runs/*.json`, `/trackk/coach/*.adp`, and drop-in `/trackk/voices/<clipId>.adp` overrides) with zero overhead when empty.
+`waveshare_206` and `waveshare_175c` use `partitions_charm_32mb.csv` (`19.875 MB` onboard LittleFS spool = up to `192` memos / ~40 minutes of offline voice memos with no SD card) while `waveshare_18` uses `partitions_charm.csv` (`3.875 MB` LittleFS = up to `40` memos / ~8 minutes), keeping `nvs`, `app0`, and `app1` at identical offsets and the firmware download at ~1.1 MB. Unsynced memos are never silently evicted. Inserting a MicroSD card into `2.06"` (`HSPI`/`SPI3_HOST`) or `1.8"` (`1-bit SD_MMC`) automatically enables the optional **SD Pro Vault** (`/trackk/memos/*.wav`, `/trackk/runs/*.json`, `/trackk/coach/*.adp`, and drop-in `/trackk/voices/<clipId>.adp` overrides) with zero overhead when empty.
 
 ## Thank You to Paul O'Brien (@paulobrien / MoDaCo)
 

@@ -61,6 +61,13 @@ class CharmBleUsbLink {
 
   bool isBleOk() const { return bleOk_; }
   bool isConnected() const { return connected_; }
+  size_t maxBinaryPayloadBytes() const {
+    uint16_t mtu = peerMtu_;
+    if (mtu < 23) mtu = 23;
+    int attCap = (int)mtu - 3;
+    int payload = attCap - 3; // 3-byte [0xAE, seq_lo, seq_hi] header
+    return (size_t)constrain(payload, 17, 176);
+  }
 
   void sendJson(const String& json) {
     Serial.println(json);
@@ -242,11 +249,16 @@ class CharmBleUsbLink {
   class ServerCallbacks : public NimBLEServerCallbacks {
    public:
     explicit ServerCallbacks(CharmBleUsbLink& owner) : owner_(owner) {}
-    void onConnect(NimBLEServer* /*server*/, NimBLEConnInfo& /*connInfo*/) override {
+    void onConnect(NimBLEServer* /*server*/, NimBLEConnInfo& connInfo) override {
       owner_.connected_ = true;
+      owner_.peerMtu_ = max<uint16_t>(23, connInfo.getMTU());
+    }
+    void onMTUChange(uint16_t MTU, NimBLEConnInfo& /*connInfo*/) override {
+      owner_.peerMtu_ = max<uint16_t>(23, MTU);
     }
     void onDisconnect(NimBLEServer* /*server*/, NimBLEConnInfo& /*connInfo*/, int /*reason*/) override {
       owner_.connected_ = false;
+      owner_.peerMtu_ = 23;
       NimBLEDevice::startAdvertising();
     }
    private:
@@ -296,6 +308,7 @@ class CharmBleUsbLink {
   String blePendingMsg_;
   volatile bool bleMsgReady_ = false;
   volatile bool connected_ = false;
+  volatile uint16_t peerMtu_ = 23;
   bool bleOk_ = false;
   uint32_t lastAdvCheckMs_ = 0;
 };
