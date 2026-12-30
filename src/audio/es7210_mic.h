@@ -78,11 +78,11 @@ class CharmEs7210Mic {
     if (!writeReg(REG_LRCK_L, 0x00)) return false;
     if (!writeReg(REG_PWR_DOWN, 0x04)) return false; // DLL powered down since bypassed
 
-    // Configure MIC1 + MIC2 inputs with +33 dB PGA gain (bit4=enable, 0x0B=33dB)
-    if (!writeReg(REG_MIC1_GAIN, 0x1B)) return false;
-    if (!writeReg(REG_MIC2_GAIN, 0x1B)) return false;
+    // Configure MIC1 + MIC2 inputs with clean +24 dB speech PGA gain (bit4=enable, 0x08=24dB)
+    if (!writeReg(REG_MIC1_GAIN, 0x18)) return false;
+    if (!writeReg(REG_MIC2_GAIN, 0x18)) return false;
 
-    // Park in full Espressif reference stop/low-power standby until capture begins
+    // Park in low-power standby until capture begins
     enterStandby();
 
     ok_ = true;
@@ -90,7 +90,7 @@ class CharmEs7210Mic {
     return true;
   }
 
-  // Strictly Core 1: toggles full ES7210 analog/clock power on demand to preserve battery.
+  // Strictly Core 1: toggles ES7210 analog/clock power and applies +24 dB speech PGA while clocks live.
   bool setCaptureActive(bool on) {
     if (!ok_ || !wire_) return false;
     if (active_ == on) return true;
@@ -98,13 +98,23 @@ class CharmEs7210Mic {
     if (on) {
       writeReg(REG_PWR_DOWN, 0x04);  // Restore analog power, keep DLL bypassed
       writeReg(REG_ANALOG, 0xC3);    // Restore VMID + analog reference
-      writeReg(REG_MIC1_PWR, 0x08);  // Power up MIC1 PGA
-      writeReg(REG_MIC2_PWR, 0x08);  // Power up MIC2 PGA
+      writeReg(REG_MIC12_BIAS, 0x70);
       writeReg(REG_CLK_OFF, 0x34);   // Enable MIC1/2 & ADC1/2 clock domains
       writeReg(REG_MIC12_PWR, 0x00); // 0x00 = Power ON MIC1/MIC2 bias, PGA, ADC
       writeReg(REG_MIC34_PWR, 0xFF); // Keep MIC3/4 off
+      writeReg(REG_SDP1, 0x60);      // 16-bit Standard Philips I2S
+      writeReg(REG_SDP2, 0x00);      // Stereo MIC1/MIC2 on SDOUT1
+      writeReg(REG_MAINCLK, 0xC1);   // 16 kHz @ 4.096 MHz MCLK
+      writeReg(REG_OSR, 0x20);
+      writeReg(REG_LRCK_H, 0x01);
+      writeReg(REG_LRCK_L, 0x00);
+      writeReg(REG_MIC1_GAIN, 0x18); // +24 dB PGA while clocks & bias active
+      writeReg(REG_MIC2_GAIN, 0x18);
+      writeReg(REG_MIC1_PWR, 0x08);  // Power up MIC1 PGA
+      writeReg(REG_MIC2_PWR, 0x08);  // Power up MIC2 PGA
       writeReg(REG_RESET, 0x71);
       writeReg(REG_RESET, 0x41);
+      delay(35);                     // Allow VMID & PGA bias capacitors to settle cleanly
     } else {
       enterStandby();
     }
@@ -116,7 +126,7 @@ class CharmEs7210Mic {
 
  private:
   void enterStandby() {
-    // Full Espressif es7210_stop low-power sequence: MIC1..4, bias, VMID, clocks, power-down
+    // Espressif low-power standby (keep REG_CLK_OFF=0x3F, never 0x7F master digital gate)
     writeReg(REG_MIC1_PWR, 0xFF);
     writeReg(REG_MIC2_PWR, 0xFF);
     writeReg(REG_MIC3_PWR, 0xFF);
@@ -124,7 +134,7 @@ class CharmEs7210Mic {
     writeReg(REG_MIC12_PWR, 0xFF);
     writeReg(REG_MIC34_PWR, 0xFF);
     writeReg(REG_ANALOG, 0xC0);
-    writeReg(REG_CLK_OFF, 0x7F);
+    writeReg(REG_CLK_OFF, 0x3F);
     writeReg(REG_PWR_DOWN, 0x07);
   }
 

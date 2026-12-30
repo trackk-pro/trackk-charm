@@ -148,13 +148,16 @@ class CharmAudioCoach {
     setMicHardwareActive(true);
     hpfL_.reset();
     hpfR_.reset();
+    lpL_ = 0.0f;
+    lpR_ = 0.0f;
+    preAdpcmLp_ = 0.0f;
     windGateSmooth_ = 1.0f;
-    agcGain_ = 1.4f;
+    agcGain_ = 1.0f;
     encPred_ = 0;
     encStepIdx_ = 0;
     encPendingHi_ = false;
     encLoNibble_ = 0;
-    captureDiscardChunks_ = 6; // Discard first 48 ms of analog bias settling
+    captureDiscardChunks_ = 14; // Discard first 112 ms of DMA backlog & analog bias settling
     captureLen_ = 0;
     captureSamples_ = 0;
     captureAutoStopped_ = false;
@@ -312,6 +315,91 @@ class CharmAudioCoach {
 
     RunCoachInsight insight = analyzeRunCoaching(
         r, V_MACH, V_LOCKED_IN, V_DRIVE_HEEL, V_PRESS_TOE, V_SMOOTH);
+    enqueueClip((VoiceClipId)insight.voiceStingerId);
+  }
+
+  void speakCoachTopic(uint8_t chipIdx, const CharmRunData* runs, uint8_t runCount, uint8_t activeIdx) {
+    if (!ok_ || recording_ || mode_ == AUDIO_MODE_MUTE || volumePct_ == 0 || !runs || runCount == 0) return;
+    const CharmRunData& cur = runs[activeIdx < runCount ? activeIdx : 0];
+    stopSpeaking();
+    playTone(740, 50);
+    playTone(988, 70);
+    if (mode_ == AUDIO_MODE_CHIME) return;
+    enqueueSilence(50);
+
+    if (chipIdx == 1) {
+      // EDGES: toe/heel counts + edge coaching stinger
+      enqueueClip(V_RUN);
+      enqueueInteger(cur.ordinal);
+      enqueueSilence(90);
+      if (cur.toeCount > 0 || cur.heelCount > 0) {
+        enqueueInteger(cur.toeCount);
+        enqueueClip(V_TOE);
+        enqueueSilence(45);
+        enqueueInteger(cur.heelCount);
+        enqueueClip(V_HEEL);
+        enqueueSilence(85);
+      }
+      if (cur.peakG >= 0.5f) {
+        enqueueClip(V_PEAK_LOAD);
+        enqueueDecimal1(cur.peakG);
+        enqueueClip(V_G);
+        enqueueSilence(85);
+      }
+      RunCoachInsight insight = analyzeRunCoaching(
+          cur, V_MACH, V_LOCKED_IN, V_DRIVE_HEEL, V_PRESS_TOE, V_SMOOTH);
+      enqueueClip((VoiceClipId)insight.voiceStingerId);
+      return;
+    }
+
+    if (chipIdx == 2) {
+      // DAY BEST: fastest saved run on Charm
+      uint8_t bestIdx = 0;
+      for (uint8_t i = 1; i < runCount; i++) {
+        if (runs[i].topSpeedKmh > runs[bestIdx].topSpeedKmh) bestIdx = i;
+      }
+      const CharmRunData& best = runs[bestIdx];
+      enqueueClip(V_RUN);
+      enqueueInteger(best.ordinal);
+      enqueueSilence(80);
+      enqueueClip(V_TOP_SPEED);
+      float spd = best.imperial ? (best.topSpeedKmh * 0.621371f) : best.topSpeedKmh;
+      enqueueDecimal1(spd);
+      enqueueClip(best.imperial ? V_MPH : V_KMH);
+      enqueueSilence(95);
+      if (best.turnCount > 0) {
+        enqueueInteger(best.turnCount);
+        enqueueClip(V_TURNS);
+        enqueueSilence(75);
+      }
+      RunCoachInsight insight = analyzeRunCoaching(
+          best, V_MACH, V_LOCKED_IN, V_DRIVE_HEEL, V_PRESS_TOE, V_SMOOTH);
+      enqueueClip((VoiceClipId)insight.voiceStingerId);
+      return;
+    }
+
+    // VS PREV: active run speed vs previous saved run speed
+    enqueueClip(V_RUN);
+    enqueueInteger(cur.ordinal);
+    enqueueSilence(70);
+    enqueueClip(V_TOP_SPEED);
+    float curSpd = cur.imperial ? (cur.topSpeedKmh * 0.621371f) : cur.topSpeedKmh;
+    enqueueDecimal1(curSpd);
+    enqueueClip(cur.imperial ? V_MPH : V_KMH);
+    if (runCount >= 2) {
+      uint8_t prevIdx = (activeIdx + 1) % runCount;
+      const CharmRunData& prev = runs[prevIdx];
+      enqueueSilence(110);
+      enqueueClip(V_RUN);
+      enqueueInteger(prev.ordinal);
+      enqueueSilence(65);
+      float prevSpd = prev.imperial ? (prev.topSpeedKmh * 0.621371f) : prev.topSpeedKmh;
+      enqueueDecimal1(prevSpd);
+      enqueueClip(prev.imperial ? V_MPH : V_KMH);
+    }
+    enqueueSilence(90);
+    RunCoachInsight insight = analyzeRunCoaching(
+        cur, V_MACH, V_LOCKED_IN, V_DRIVE_HEEL, V_PRESS_TOE, V_SMOOTH);
     enqueueClip((VoiceClipId)insight.voiceStingerId);
   }
 
@@ -531,6 +619,8 @@ class CharmAudioCoach {
     float filtR[128];
     float sumE = 0.0f;
     float diffE = 0.0f;
+    float lowSumE = 0.0f;
+    float lowDiffE = 0.0f;
     float leftE = 0.0f;
     float rightE = 0.0f;
 
@@ -545,28 +635,40 @@ class CharmAudioCoach {
       float d = 0.5f * (l - r);
       sumE += s * s;
       diffE += d * d;
+
+      // Sub-325 Hz low-pass trackers: speech (<325 Hz, lambda > 1 m) is in-phase across 3.5 cm mics,
+      // while turbulent chairlift wind buffeting is uncorrelated (lowDiffE > lowSumE).
+      lpL_ += 0.12f * (l - lpL_);
+      lpR_ += 0.12f * (r - lpR_);
+      float ls = 0.5f * (lpL_ + lpR_);
+      float ld = 0.5f * (lpL_ - lpR_);
+      lowSumE += ls * ls;
+      lowDiffE += ld * ld;
     }
 
 #if CHARM_MIC_DRIVER == CHARM_MIC_ES7210
     bool dualValid = (leftE > 250.0f && rightE > 250.0f);
     float rawGate = 1.0f;
     if (dualValid) {
-      float windRatio = diffE / (sumE + 1.0f);
-      rawGate = constrain(1.0f - 0.65f * windRatio, 0.20f, 1.0f);
+      float lowFrac = (lowSumE + lowDiffE) / (sumE + diffE + 1.0f);
+      float lowWindRatio = lowDiffE / (lowSumE + 1.0f);
+      if (lowFrac > 0.35f && lowWindRatio > 0.65f) {
+        rawGate = constrain(1.0f - 0.35f * (lowWindRatio - 0.50f), 0.55f, 1.0f);
+      }
     }
-    windGateSmooth_ = windGateSmooth_ * 0.70f + rawGate * 0.30f;
-    windCutPct_ = (uint8_t)constrain((int)lroundf((1.0f - windGateSmooth_) * 100.0f), 0, 95);
+    windGateSmooth_ = windGateSmooth_ * 0.94f + rawGate * 0.06f;
+    windCutPct_ = (uint8_t)constrain((int)lroundf((1.0f - windGateSmooth_) * 100.0f), 0, 50);
 #else
     bool dualValid = false;
     windGateSmooth_ = 1.0f;
     windCutPct_ = 0;
 #endif
 
-    // Smooth AGC targeting comfortable speech RMS (~4200 out of 32767)
+    // Gentle slow AGC targeting clean speech RMS (~2400) with headroom against ADPCM slope-overload
     float blockRms = sqrtf((dualValid ? sumE : max(leftE, rightE)) / (float)frames);
     if (blockRms > 180.0f) {
-      float desired = constrain(4200.0f / blockRms, 0.5f, 3.2f);
-      agcGain_ = agcGain_ * 0.92f + desired * 0.08f;
+      float desired = constrain(2400.0f / blockRms, 0.60f, 1.80f);
+      agcGain_ = agcGain_ * 0.97f + desired * 0.03f;
     }
 
     float peak = 0.0f;
@@ -581,7 +683,11 @@ class CharmAudioCoach {
 #else
       mono = (leftE >= rightE) ? filtL[i] : filtR[i];
 #endif
-      float scaled = constrain(mono * agcGain_, -32767.0f, 32767.0f);
+      // Mild ~5.2 kHz anti-slew pre-filter + smooth soft-knee limiter for crisp 4-bit IMA-ADPCM
+      preAdpcmLp_ += 0.72f * (mono - preAdpcmLp_);
+      float x = preAdpcmLp_ * agcGain_;
+      float soft = (x * 24000.0f) / (24000.0f + fabsf(x) * 0.45f);
+      float scaled = constrain(soft, -26000.0f, 26000.0f);
       float a = fabsf(scaled);
       if (a > peak) peak = a;
       encodeAdpcmSample((int16_t)lroundf(scaled));
@@ -715,8 +821,11 @@ class CharmAudioCoach {
 
   BiquadHpf120 hpfL_;
   BiquadHpf120 hpfR_;
+  float lpL_ = 0.0f;
+  float lpR_ = 0.0f;
+  float preAdpcmLp_ = 0.0f;
   float windGateSmooth_ = 1.0f;
-  float agcGain_ = 1.4f;
+  float agcGain_ = 1.0f;
   int32_t encPred_ = 0;
   int8_t encStepIdx_ = 0;
   bool encPendingHi_ = false;

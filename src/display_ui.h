@@ -1094,65 +1094,108 @@ class CharmDisplayUi {
       return;
     }
 
-    // Center giant glove puck (Hold-to-Talk OR Tap-Latch OR Double-Click BOOT)
-    const int cx = layout_.memoRingCx;
-    const int cy = layout_.memoRingCy;
-    const int rOut = layout_.memoRingROuter;
-    const int rIn = layout_.memoRingRInner;
+    // Center area: Ask Coach reply card (when populated) OR giant glove mic puck
+    const bool showCoachCard = coachMode && !voice.recording && (voice.coachReply[0] != '\0');
+    if (showCoachCard) {
+      const CharmRect& cb = layout_.coachReplyBox;
+      canvas_->fillRoundRect(cb.x, cb.y, cb.w, cb.h, 20, COL_CARD_HI);
+      canvas_->drawRoundRect(cb.x, cb.y, cb.w, cb.h, 20, COL_SWITCH);
 
-    uint16_t ringCol = voice.recording ? COL_RED : (hw.micOk ? modeAccent : COL_DIM);
-    uint16_t fillCol = voice.recording ? COL_RED_DK : COL_CARD;
-    canvas_->fillCircle(cx, cy, rIn + 4, fillCol);
-    drawArcBand(cx, cy, rOut, rIn, -90.0f, 270.0f, COL_BORDER);
+      const CharmRect micBtn = layout_.coachAskMicRect();
+      canvas_->fillRoundRect(micBtn.x, micBtn.y, micBtn.w, micBtn.h, 12, COL_CARD);
+      canvas_->drawRoundRect(micBtn.x, micBtn.y, micBtn.w, micBtn.h, 12, hw.micOk ? COL_EMERALD : COL_DIM);
+      canvas_->setTextSize(2);
+      canvas_->setTextColor(hw.micOk ? COL_EMERALD : COL_DIM);
+      const char* micLbl = "MIC";
+      canvas_->setCursor(
+          micBtn.x + (micBtn.w - (int)strlen(micLbl) * 12) / 2,
+          micBtn.y + (micBtn.h - 14) / 2);
+      canvas_->print(micLbl);
 
-    if (voice.recording) {
-      float recFrac = constrain((float)voice.recElapsedMs / 30000.0f, 0.02f, 1.0f);
-      drawArcBand(cx, cy, rOut, rIn, -90.0f, -90.0f + recFrac * 360.0f, COL_RED);
+      char hdr[28];
+      const char* qSrc = (voice.coachQuestion[0] != '\0') ? voice.coachQuestion : "COACH REPLY";
+      int maxHdrChars = max(8, (micBtn.x - (cb.x + 14) - 8) / 12);
+      size_t hCap = min<size_t>((size_t)maxHdrChars, sizeof(hdr) - 1);
+      size_t hLen = min<size_t>(strlen(qSrc), hCap);
+      memcpy(hdr, qSrc, hLen);
+      hdr[hLen] = '\0';
+      canvas_->setTextSize(2);
+      canvas_->setTextColor(COL_SWITCH);
+      canvas_->setCursor(cb.x + 14, cb.y + 15);
+      canvas_->print(hdr);
 
-      // Live dual-mic VU bars inside upper half of puck
-      int vuBase = 8 + (voice.micLevel / 3);
-      for (int i = 0; i < 7; i++) {
-        int dist = abs(i - 3);
-        int h = constrain(vuBase - dist * 5 + (int)((millis() / 55 + i * 5) % 10), 6, 42);
-        int bx = cx - 42 + i * 13;
-        canvas_->fillRoundRect(bx, cy - 28 - h / 2, 8, h, 4, (i % 2 == 0) ? COL_RED : COL_AMBER);
-      }
+      canvas_->drawFastHLine(cb.x + 12, cb.y + 42, cb.w - 24, COL_BORDER);
 
-      char timeBuf[16];
-      snprintf(timeBuf, sizeof(timeBuf), "%02us / 30s", (unsigned)(voice.recElapsedMs / 1000UL));
+      uint8_t charsPerLine = (uint8_t)constrain((cb.w - 28) / 12, 18, 30);
+      CoachWrappedLines wrapped = wrapCoachText(voice.coachReply, charsPerLine);
+      int lineStep = (cb.h >= 200) ? 24 : 22;
+      int maxLines = max(1, (cb.h - 54) / lineStep);
       canvas_->setTextSize(2);
       canvas_->setTextColor(COL_WHITE);
-      canvas_->setCursor(cx - (int)strlen(timeBuf) * 6, cy + 4);
-      canvas_->print(timeBuf);
-
-      char windBuf[18];
-      if (voice.windCutPct >= 5) {
-        snprintf(windBuf, sizeof(windBuf), "WIND -%u%%", (unsigned)voice.windCutPct);
-      } else {
-        strlcpy(windBuf, "DUAL MIC", sizeof(windBuf));
+      for (int r = 0; r < maxLines && r < (int)wrapped.count; r++) {
+        canvas_->setCursor(cb.x + 14, cb.y + 50 + r * lineStep);
+        canvas_->print(wrapped.lines[r]);
       }
-      canvas_->setTextColor(COL_TOE);
-      canvas_->setCursor(cx - (int)strlen(windBuf) * 6, cy + 28);
-      canvas_->print(windBuf);
     } else {
-      drawArcBand(cx, cy, rOut, rIn, -90.0f, 270.0f, ringCol);
-      // Crisp microphone icon
-      canvas_->fillRoundRect(cx - 10, cy - 48, 20, 32, 10, ringCol);
-      canvas_->drawCircle(cx, cy - 24, 17, ringCol);
-      canvas_->fillRect(cx - 18, cy - 44, 37, 20, fillCol);
-      canvas_->fillRoundRect(cx - 10, cy - 48, 20, 32, 10, ringCol);
-      canvas_->drawFastVLine(cx, cy - 7, 10, ringCol);
-      canvas_->drawFastHLine(cx - 10, cy + 3, 21, ringCol);
+      const int cx = layout_.memoRingCx;
+      const int cy = layout_.memoRingCy;
+      const int rOut = layout_.memoRingROuter;
+      const int rIn = layout_.memoRingRInner;
 
-      const char* line1 = !hw.micOk ? "NO MIC" : (coachMode ? "HOLD / TAP" : "HOLD / TAP");
-      const char* line2 = !hw.micOk ? "CHECK HW" : (coachMode ? "ASK COACH" : "TO RECORD");
-      canvas_->setTextSize(2);
-      canvas_->setTextColor(COL_WHITE);
-      canvas_->setCursor(cx - (int)strlen(line1) * 6, cy + 12);
-      canvas_->print(line1);
-      canvas_->setTextColor(ringCol);
-      canvas_->setCursor(cx - (int)strlen(line2) * 6, cy + 34);
-      canvas_->print(line2);
+      uint16_t ringCol = voice.recording ? COL_RED : (hw.micOk ? modeAccent : COL_DIM);
+      uint16_t fillCol = voice.recording ? COL_RED_DK : COL_CARD;
+      canvas_->fillCircle(cx, cy, rIn + 4, fillCol);
+      drawArcBand(cx, cy, rOut, rIn, -90.0f, 270.0f, COL_BORDER);
+
+      if (voice.recording) {
+        float recFrac = constrain((float)voice.recElapsedMs / 30000.0f, 0.02f, 1.0f);
+        drawArcBand(cx, cy, rOut, rIn, -90.0f, -90.0f + recFrac * 360.0f, COL_RED);
+
+        // Live dual-mic VU bars inside upper half of puck
+        int vuBase = 8 + (voice.micLevel / 3);
+        for (int i = 0; i < 7; i++) {
+          int dist = abs(i - 3);
+          int h = constrain(vuBase - dist * 5 + (int)((millis() / 55 + i * 5) % 10), 6, 42);
+          int bx = cx - 42 + i * 13;
+          canvas_->fillRoundRect(bx, cy - 28 - h / 2, 8, h, 4, (i % 2 == 0) ? COL_RED : COL_AMBER);
+        }
+
+        char timeBuf[16];
+        snprintf(timeBuf, sizeof(timeBuf), "%02us / 30s", (unsigned)(voice.recElapsedMs / 1000UL));
+        canvas_->setTextSize(2);
+        canvas_->setTextColor(COL_WHITE);
+        canvas_->setCursor(cx - (int)strlen(timeBuf) * 6, cy + 4);
+        canvas_->print(timeBuf);
+
+        char windBuf[18];
+        if (voice.windCutPct >= 5) {
+          snprintf(windBuf, sizeof(windBuf), "WIND -%u%%", (unsigned)voice.windCutPct);
+        } else {
+          strlcpy(windBuf, "DUAL MIC", sizeof(windBuf));
+        }
+        canvas_->setTextColor(COL_TOE);
+        canvas_->setCursor(cx - (int)strlen(windBuf) * 6, cy + 28);
+        canvas_->print(windBuf);
+      } else {
+        drawArcBand(cx, cy, rOut, rIn, -90.0f, 270.0f, ringCol);
+        // Crisp microphone icon
+        canvas_->fillRoundRect(cx - 10, cy - 48, 20, 32, 10, ringCol);
+        canvas_->drawCircle(cx, cy - 24, 17, ringCol);
+        canvas_->fillRect(cx - 18, cy - 44, 37, 20, fillCol);
+        canvas_->fillRoundRect(cx - 10, cy - 48, 20, 32, 10, ringCol);
+        canvas_->drawFastVLine(cx, cy - 7, 10, ringCol);
+        canvas_->drawFastHLine(cx - 10, cy + 3, 21, ringCol);
+
+        const char* line1 = !hw.micOk ? "NO MIC" : (coachMode ? "HOLD / TAP" : "HOLD / TAP");
+        const char* line2 = !hw.micOk ? "CHECK HW" : (coachMode ? "ASK COACH" : "TO RECORD");
+        canvas_->setTextSize(2);
+        canvas_->setTextColor(COL_WHITE);
+        canvas_->setCursor(cx - (int)strlen(line1) * 6, cy + 12);
+        canvas_->print(line1);
+        canvas_->setTextColor(ringCol);
+        canvas_->setCursor(cx - (int)strlen(line2) * 6, cy + 34);
+        canvas_->print(line2);
+      }
     }
 
     // Middle strip: Ask Coach 1-tap offline chips OR Memo offline status strip

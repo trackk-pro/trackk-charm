@@ -65,6 +65,11 @@ static bool gPuckStartedRec = false;
 static uint32_t gPuckDownAtMs = 0;
 static uint32_t gPendingTagMemoId = 0;
 static uint32_t gQuickTagStartMs = 0;
+static uint8_t gLastCoachChip = 0xFF;
+static bool gLastCoachReplyWasStream = false;
+static uint32_t gCoachFallbackAtMs = 0;
+static uint8_t gCoachFallbackChip = 0xFF;
+static constexpr uint32_t COACH_PHONE_REPLY_TIMEOUT_MS = 3200;
 
 // Non-blocking BLE memo uplink state machine
 enum UplinkPhase : uint8_t {
@@ -234,6 +239,68 @@ static void applyQuickTagAndClose(uint8_t tag) {
   gDirty = true;
 }
 
+static bool isShowingCoachReplyCard() {
+  return (gVoice.mode == VOICE_MODE_COACH) && !gAudio.isRecording() && (gVoice.coachReply[0] != '\0');
+}
+
+static void populateLocalCoachCard(int chip) {
+  const CharmRunData& cur = activeRun();
+  const char* unit = cur.imperial ? "mph" : "km/h";
+  const float scale = cur.imperial ? 0.621371f : 1.0f;
+  RunCoachInsight insight = analyzeRunCoaching(
+      cur, V_MACH, V_LOCKED_IN, V_DRIVE_HEEL, V_PRESS_TOE, V_SMOOTH);
+
+  if (chip == 1) {
+    strlcpy(gVoice.coachQuestion, "EDGES", sizeof(gVoice.coachQuestion));
+    if (cur.toeEdgeMedDeg > 0.5f || cur.heelEdgeMedDeg > 0.5f) {
+      snprintf(
+          gVoice.coachReply, sizeof(gVoice.coachReply),
+          "%s. Toe med %.0f deg vs Heel %.0f deg (peak %.0f deg). %s.",
+          insight.headline, cur.toeEdgeMedDeg, cur.heelEdgeMedDeg, cur.peakEdgeDeg, insight.detail);
+    } else {
+      snprintf(
+          gVoice.coachReply, sizeof(gVoice.coachReply),
+          "%s. Toe %.1fG vs Heel %.1fG, sym %d%% (%uT/%uH). %s.",
+          insight.headline, insight.toeAvgG, insight.heelAvgG, insight.symmetryPct,
+          (unsigned)cur.toeCount, (unsigned)cur.heelCount, insight.detail);
+    }
+  } else if (chip == 2) {
+    strlcpy(gVoice.coachQuestion, "DAY BEST", sizeof(gVoice.coachQuestion));
+    uint8_t bestIdx = 0;
+    for (uint8_t i = 1; i < gRunCount; i++) {
+      if (gRuns[i].topSpeedKmh > gRuns[bestIdx].topSpeedKmh) bestIdx = i;
+    }
+    const CharmRunData& best = gRuns[bestIdx];
+    snprintf(
+        gVoice.coachReply, sizeof(gVoice.coachReply),
+        "Run %u (%s) led at %.1f %s, %u turns, peak %.1fG across %u saved runs.",
+        (unsigned)best.ordinal, best.trail, best.topSpeedKmh * scale, unit,
+        (unsigned)best.turnCount, best.peakG, (unsigned)gRunCount);
+  } else {
+    strlcpy(gVoice.coachQuestion, "VS PREV RUN", sizeof(gVoice.coachQuestion));
+    if (gRunCount >= 2) {
+      uint8_t prevIdx = (uint8_t)((gRunIdx + 1) % gRunCount);
+      const CharmRunData& prev = gRuns[prevIdx];
+      float delta = (cur.topSpeedKmh - prev.topSpeedKmh) * scale;
+      int turnDiff = (int)cur.turnCount - (int)prev.turnCount;
+      snprintf(
+          gVoice.coachReply, sizeof(gVoice.coachReply),
+          "Run %u %.1f %s (%+.1f vs Run %u). %u turns (%+d). %s.",
+          (unsigned)cur.ordinal, cur.topSpeedKmh * scale, unit, delta,
+          (unsigned)prev.ordinal, (unsigned)cur.turnCount, turnDiff, insight.headline);
+    } else {
+      snprintf(
+          gVoice.coachReply, sizeof(gVoice.coachReply),
+          "Run %u: %.1f %s, %u turns, sym %d%%. Send another run from Trackk to compare.",
+          (unsigned)cur.ordinal, cur.topSpeedKmh * scale, unit,
+          (unsigned)cur.turnCount, insight.symmetryPct);
+    }
+  }
+  gVoice.hasCoachReply = true;
+  gLastCoachChip = (uint8_t)chip;
+  gLastCoachReplyWasStream = false;
+}
+
 static void replaySavedVoiceAudio() {
   if (gAudio.isRecording()) return;
   if (gAudio.isSpeaking()) {
@@ -248,10 +315,20 @@ static void replaySavedVoiceAudio() {
   if (!sReplayScratch) return;
   size_t len = 0;
   if (gVoice.mode == VOICE_MODE_COACH) {
-    len = gVault.loadLatestCoachReply(sReplayScratch, CharmAudioCoach::kStreamCap);
-  } else {
-    len = gVault.loadLatestMemo(sReplayScratch, CharmAudioCoach::kStreamCap);
+    if (gLastCoachReplyWasStream) {
+      len = gVault.loadLatestCoachReply(sReplayScratch, CharmAudioCoach::kStreamCap);
+    }
+    if (len > 0) {
+      gAudio.playAdpcmBuffer(sReplayScratch, len);
+      gDirty = true;
+    } else {
+      uint8_t chip = (gLastCoachChip <= 2) ? gLastCoachChip : 0;
+      gAudio.speakCoachTopic(chip, gRuns, gRunCount, gRunIdx);
+      gDirty = true;
+    }
+    return;
   }
+  len = gVault.loadLatestMemo(sReplayScratch, CharmAudioCoach::kStreamCap);
   if (len > 0) {
     gAudio.playAdpcmBuffer(sReplayScratch, len);
     gDirty = true;
@@ -501,6 +578,9 @@ static void applyIncomingJson(const char* raw, size_t len) {
     gVoice.hasCoachReply = (gVoice.coachReply[0] != '\0') || gVault.hasSavedCoachReply();
     gVoice.mode = VOICE_MODE_COACH;
     gPage = 4;
+    if (gCoachFallbackAtMs != 0) {
+      gCoachFallbackAtMs = millis() + 2600;
+    }
     gDirty = true;
     return;
   }
@@ -692,7 +772,14 @@ void setup() {
   // 6. BLE 5.0 GATT Peripheral + USB Serial link
   gHw.bleOk = gLink.begin(
       applyIncomingJson,
-      [](const uint8_t* data, size_t len) { gAudio.receiveStreamPacket(data, len); });
+      [](const uint8_t* data, size_t len) {
+        if (len >= 5 && data[0] == 0xAD) {
+          gCoachFallbackAtMs = 0;
+          gCoachFallbackChip = 0xFF;
+          gLastCoachReplyWasStream = true;
+        }
+        gAudio.receiveStreamPacket(data, len);
+      });
 
   gLastActivityMs = millis();
   gLastKeepaliveMs = gLastActivityMs;
@@ -731,9 +818,21 @@ void loop() {
   const uint8_t* streamDoneBuf = nullptr;
   size_t streamDoneLen = 0;
   if (gAudio.consumeCompletedStream(streamDoneBuf, streamDoneLen)) {
+    gLastCoachReplyWasStream = true;
     gVault.saveCoachReply(streamDoneBuf, streamDoneLen, gHw);
     refreshVoiceVaultCounts();
     gDirty = true;
+  }
+
+  // Fallback to onboard voice bank if phone did not stream Coach audio in time
+  if (gCoachFallbackAtMs != 0 && (int32_t)(now - gCoachFallbackAtMs) >= 0) {
+    uint8_t chip = gCoachFallbackChip;
+    gCoachFallbackAtMs = 0;
+    gCoachFallbackChip = 0xFF;
+    if (chip <= 2 && !gAudio.isRecording() && !gAudio.isSpeaking()) {
+      gAudio.speakCoachTopic(chip, gRuns, gRunCount, gRunIdx);
+      gDirty = true;
+    }
   }
 
   // Handle 30s auto-stop on active voice memo recording
@@ -845,8 +944,10 @@ void loop() {
 
   // Screen 4 Hold-to-Talk (>= 660 ms, strictly past 650 ms GESTURE_TAP window) vs Tap-Latch (< 650 ms)
   if (gPage == 4 && !gVoice.showQuickTags && !gSwallowWakeTouch) {
-    if (gInput.isTouching() && !gInput.hasScrolled() &&
-        gUi.layout().hitMemoRing(gInput.touchX(), gInput.touchY())) {
+    const bool hitMicTarget = isShowingCoachReplyCard()
+                                  ? gUi.layout().hitCoachAskMic(gInput.touchX(), gInput.touchY())
+                                  : gUi.layout().hitMemoRing(gInput.touchX(), gInput.touchY());
+    if (gInput.isTouching() && !gInput.hasScrolled() && hitMicTarget) {
       if (!gPuckTouchHeld) {
         gPuckTouchHeld = true;
         gPuckDownAtMs = now;
@@ -947,7 +1048,8 @@ void loop() {
         } else if (ui.hitReplayBtn(tev.x, tev.y)) {
           applyQuickTagAndClose(QTAG_NONE);
         }
-      } else if (ui.hitMemoRing(tev.x, tev.y)) {
+      } else if (isShowingCoachReplyCard() ? ui.hitCoachAskMic(tev.x, tev.y)
+                                           : ui.hitMemoRing(tev.x, tev.y)) {
         if (gAudio.isRecording()) {
           finishVoiceCapture();
         } else {
@@ -969,11 +1071,16 @@ void loop() {
         int chip = ui.hitCoachChip(tev.x, tev.y);
         if (chip >= 0) {
           static const char* kTopics[3] = {"compare", "edges", "day"};
+          populateLocalCoachCard(chip);
           gAudio.playTone(880, 45);
           if (gHw.bleConnected) {
             gLink.sendCoachTap(kTopics[chip]);
+            gCoachFallbackChip = (uint8_t)chip;
+            gCoachFallbackAtMs = now + COACH_PHONE_REPLY_TIMEOUT_MS;
           } else {
-            gAudio.speakRunReport(activeRun());
+            gCoachFallbackAtMs = 0;
+            gCoachFallbackChip = 0xFF;
+            gAudio.speakCoachTopic((uint8_t)chip, gRuns, gRunCount, gRunIdx);
           }
           gDirty = true;
         } else if (ui.hitReplayBtn(tev.x, tev.y)) {
